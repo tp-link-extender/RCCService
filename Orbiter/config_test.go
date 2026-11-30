@@ -79,6 +79,9 @@ func TestLoadConfigRejects(t *testing.T) {
 		"placeholder key": func(m map[string]string) {
 			m["ORBITER_KEY"] = "change-me-to-a-long-random-key"
 		},
+		"env example key": func(m map[string]string) {
+			m["ORBITER_KEY"] = "replace-me-with-a-long-random-key"
+		},
 		"missing key": func(m map[string]string) {
 			delete(m, "ORBITER_KEY")
 		},

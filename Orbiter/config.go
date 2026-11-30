@@ -35,7 +35,7 @@ const (
 )
 
 // placeholderKeys are the example values from the env files. A key equal to one is refused
-var placeholderKeys = []string{"password", "change-me-to-a-long-random-key"}
+var placeholderKeys = []string{"password", "change-me-to-a-long-random-key", "replace-me-with-a-long-random-key"}
 
 // isPlaceholderKey reports whether key is one of the example values
 func isPlaceholderKey(key string) bool {
