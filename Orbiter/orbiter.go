@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -54,7 +55,7 @@ const (
 )
 
 var (
-	renderIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	renderIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,` + strconv.Itoa(maxRenderIDLength) + `}$`)
 
 	// knownHostStatuses are the statuses hosted gameservers push to the loopback hostping route
 	knownHostStatuses = map[string]bool{
@@ -162,8 +163,8 @@ func (o *orbiter) privateMux() http.Handler {
 // renderID reads and validates the render id in the path
 func renderID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
-	if !renderIDPattern.MatchString(id) || len(id) > maxRenderIDLength {
-		writeError(w, http.StatusBadRequest, "render id must be 1 to 64 characters of A-Z, a-z, 0-9, _ or -")
+	if !renderIDPattern.MatchString(id) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("render id must be 1 to %d characters of A-Z, a-z, 0-9, _ or -", maxRenderIDLength))
 		return "", false
 	}
 
