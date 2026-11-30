@@ -3,8 +3,37 @@ package main
 import (
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
+
+type testReadCloser struct {
+	io.Reader
+	closed bool
+}
+
+func (r *testReadCloser) Close() error {
+	r.closed = true
+
+	return nil
+}
+
+func TestReadAndCloseBody(t *testing.T) {
+	body := &testReadCloser{Reader: strings.NewReader("response body")}
+
+	got, err := readAndCloseBody(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "response body" {
+		t.Errorf("body = %q, want %q", got, "response body")
+	}
+
+	if !body.closed {
+		t.Error("body was not closed")
+	}
+}
 
 func TestNewSOAPRequest(t *testing.T) {
 	const (

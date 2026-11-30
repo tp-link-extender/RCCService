@@ -250,6 +250,13 @@ func (p *pool) freeRenderSlot(id string) {
 	p.removeJob(j)
 }
 
+// readAndCloseBody reads an HTTP response body and closes it
+func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
+	defer body.Close()
+
+	return io.ReadAll(body)
+}
+
 // renewLoop keeps a hosting job's lease renewed while the pool holds it
 func (p *pool) renewLoop(j *job) {
 	interval := time.Duration(p.renewSeconds) * time.Second / renewAt
@@ -293,9 +300,7 @@ func (p *pool) renewLoop(j *job) {
 				continue
 			}
 
-			response, err := io.ReadAll(res.Body)
-
-			res.Body.Close()
+			response, err := readAndCloseBody(res.Body)
 
 			if err != nil {
 				continue
@@ -389,9 +394,7 @@ func (p *pool) CloseJob(id string) {
 				if res, err := p.client.Do(req); err != nil {
 					Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
 				} else {
-					response, err := io.ReadAll(res.Body)
-
-					res.Body.Close()
+					response, err := readAndCloseBody(res.Body)
 
 					if err != nil {
 						Log(c.InRed(fmt.Sprintf("Failed to read close response for job %s: %s", id, err.Error())))
@@ -675,9 +678,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 		return fail(fmt.Errorf("send request to RCCService: %w", err))
 	}
 
-	response, err := io.ReadAll(res.Body)
-
-	res.Body.Close()
+	response, err := readAndCloseBody(res.Body)
 
 	if err != nil {
 		return fail(fmt.Errorf("read RCCService response: %w", err))
