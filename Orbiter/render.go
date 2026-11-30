@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"strings"
@@ -21,6 +22,9 @@ const (
 	// render pings carry base64 images, so they're far bigger than scripts
 	maxPingBytes = 64 << 20
 	maxScriptBytes = 8 << 20
+
+	// source images are resized before forwarding; cap decoded pixels to bound memory use
+	maxRenderImagePixels = 16 * 1024 * 1024
 
 	// the sizes the Site's render images are scaled to
 	bodyResolution = 420
@@ -43,6 +47,15 @@ func compressImage(b64 string, resolution int, compressed *bytes.Buffer) error {
 	data, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return fmt.Errorf("failed to decode base64 of image: %w", err)
+	}
+
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("failed to read image dimensions: %w", err)
+	}
+
+	if config.Width <= 0 || config.Height <= 0 || config.Width > maxRenderImagePixels/config.Height {
+		return fmt.Errorf("image dimensions exceed the %d pixel limit", maxRenderImagePixels)
 	}
 
 	srcimg, err := imaging.Decode(bytes.NewReader(data))
@@ -129,7 +142,7 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 
 		body, head, err := compressRenderImages(data[1], headB64)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errBadCallback, err)
 		}
 
 		return encodeRenderUpdate(status, body, head), nil

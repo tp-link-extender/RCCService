@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -209,6 +210,40 @@ func pngB64(t *testing.T, w, h int) string {
 	}
 
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func oversizedPNGHeader(width, height int) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte("\x89PNG\r\n\x1a\n"))
+	buf.Write([]byte{0, 0, 0, 13})
+	buf.WriteString("IHDR")
+
+	var data [13]byte
+	binary.BigEndian.PutUint32(data[0:4], uint32(width))
+	binary.BigEndian.PutUint32(data[4:8], uint32(height))
+	data[8] = 8
+	data[9] = 6
+	buf.Write(data[:])
+
+	crcInput := append([]byte("IHDR"), data[:]...)
+	var checksum [4]byte
+	binary.BigEndian.PutUint32(checksum[:], crc32.ChecksumIEEE(crcInput))
+	buf.Write(checksum[:])
+
+	return buf.Bytes()
+}
+
+func TestBuildRenderUpdateRejectsOversizedSourceImage(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString(oversizedPNGHeader(maxRenderImagePixels+1, 1))
+	_, err := buildRenderUpdate([]byte("Completed\n" + encoded))
+
+	if !errors.Is(err, errBadCallback) {
+		t.Fatalf("err = %v, want errBadCallback", err)
+	}
+
+	if !strings.Contains(err.Error(), "pixel limit") {
+		t.Fatalf("err = %v, want pixel limit rejection before decoding", err)
+	}
 }
 
 func TestBuildRenderUpdateCompletedScalesImages(t *testing.T) {
