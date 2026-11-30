@@ -43,9 +43,15 @@ func setupURL(domain string) string {
 	return domain
 }
 
-// versionInstalled reports whether a version directory holds a finished install
+// versionInstalled reports whether a version directory holds a finished install. A directory installed before the marker existed is still usable when its Studio executable is there
 func versionInstalled(version string) bool {
-	_, err := os.Stat(filepath.Join(versionPathStart+version, setupCompleteMarker))
+	dir := versionPathStart + version
+
+	if _, err := os.Stat(filepath.Join(dir, setupCompleteMarker)); err == nil {
+		return true
+	}
+
+	_, err := os.Stat(filepath.Join(dir, exeName))
 
 	return err == nil
 }

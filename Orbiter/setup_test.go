@@ -140,6 +140,25 @@ func TestInstallSetupReplacesAnUnfinishedVersion(t *testing.T) {
 	}
 }
 
+func TestVersionInstalledAcceptsAnOldInstall(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	old := versionPathStart + "1.2.3"
+
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// an install made before the marker existed still has the executable but no marker
+	if err := os.WriteFile(filepath.Join(old, exeName), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !versionInstalled("1.2.3") {
+		t.Errorf("an old install with its executable was treated as missing")
+	}
+}
+
 func TestInstallSetupRejectsANonNameVersion(t *testing.T) {
 	t.Chdir(t.TempDir())
 
