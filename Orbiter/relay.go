@@ -98,9 +98,14 @@ func (r *udpRelay) run() {
 
 	var mu sync.Mutex
 
-	deleteSession := func(key string) {
+	deleteSession := func(key string, s *udpSession) {
 		mu.Lock()
-		delete(sessions, key)
+
+		// only remove the session this call owns, as a newer one may have replaced it
+		if sessions[key] == s {
+			delete(sessions, key)
+		}
+
 		mu.Unlock()
 	}
 
@@ -188,7 +193,7 @@ func (r *udpRelay) run() {
 			go func() {
 				r.relayToClient(key, s)
 				s.gs.Close()
-				deleteSession(key)
+				deleteSession(key, s)
 			}()
 		}
 
@@ -196,7 +201,7 @@ func (r *udpRelay) run() {
 		if _, err := s.gs.Write(buf[:n]); err != nil {
 			Log(c.InRed(fmt.Sprintf("[relay:%d] failed to send to gameserver for client %s: %v", r.port, key, err)))
 			s.gs.Close()
-			deleteSession(key)
+			deleteSession(key, s)
 
 			continue
 		}
