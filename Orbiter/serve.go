@@ -80,13 +80,17 @@ func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
 
 	defer res.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxScriptBytes))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxScriptBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read serve script: %w", err)
 	}
 
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetch serve script: status %d: %s", res.StatusCode, string(body))
+	}
+
+	if len(body) > maxScriptBytes {
+		return nil, fmt.Errorf("serve script exceeds %d MiB", maxScriptBytes>>20)
 	}
 
 	return body, nil

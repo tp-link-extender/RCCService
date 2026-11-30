@@ -208,6 +208,21 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 	}
 }
 
+func TestFetchServeScriptRejectsOversizedBody(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Repeat("x", maxScriptBytes+1)))
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+
+	if _, err := o.fetchServeScript(4); err == nil || !strings.Contains(err.Error(), "exceeds 8 MiB") {
+		t.Fatalf("fetchServeScript error = %v, want oversized script error", err)
+	}
+}
+
 func TestGameserverIDMustBePositive(t *testing.T) {
 	o := testOrbiter(t)
 
