@@ -72,6 +72,19 @@ const (
 	renewAt = 2
 )
 
+// newSOAPRequest builds a SOAP POST with the headers RCCService expects
+func newSOAPRequest(port int, action, body string) (*http.Request, error) {
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://localhost:%d", port), strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
+	req.Header.Set("SOAPAction", action)
+
+	return req, nil
+}
+
 // Logr writes a line that the next Log overwrites, for progress that updates in place
 func Logr(txt string) {
 	fmt.Print("\r", time.Now().Format("2006/01/02, 15:04:05  "), txt)
@@ -268,14 +281,11 @@ func (p *pool) renewLoop(j *job) {
 			body := strings.ReplaceAll(renewTemplate, "_TASK_ID", xmlText.Replace(j.id))
 			body = strings.ReplaceAll(body, "_RENEW_SECONDS", strconv.Itoa(p.renewSeconds))
 
-			req, err := http.NewRequest("POST", fmt.Sprintf("http://localhost:%d", instance.port), strings.NewReader(body))
+			req, err := newSOAPRequest(instance.port, "http://roblox.com/RenewLease", body)
 			if err != nil {
 				Log(c.InYellow(fmt.Sprintf("Failed to create lease renewal request for job %s: %s", j.id, err.Error())))
 				continue
 			}
-
-			req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-			req.Header.Set("SOAPAction", "http://roblox.com/RenewLease")
 
 			res, err := p.client.Do(req)
 			if err != nil {
@@ -373,12 +383,9 @@ func (p *pool) CloseJob(id string) {
 
 			body := strings.ReplaceAll(strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id)), "CloseJobEx", method)
 
-			if req, err := http.NewRequest("POST", fmt.Sprintf("http://localhost:%d", instance.port), strings.NewReader(body)); err != nil {
+			if req, err := newSOAPRequest(instance.port, "http://roblox.com/"+method, body); err != nil {
 				Log(c.InRed(fmt.Sprintf("Failed to create close request for job %s: %s", id, err.Error())))
 			} else {
-				req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-				req.Header.Set("SOAPAction", "http://roblox.com/"+method)
-
 				if res, err := p.client.Do(req); err != nil {
 					Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
 				} else {
@@ -658,13 +665,10 @@ func (p *pool) Submit(id, kind, soap string) error {
 		instance.mu.Unlock()
 	}
 
-	req, err := http.NewRequest("POST", fmt.Sprintf("http://localhost:%d", instance.port), strings.NewReader(soap))
+	req, err := newSOAPRequest(instance.port, "http://roblox.com/OpenJobEx", soap)
 	if err != nil {
 		return fail(err)
 	}
-
-	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-	req.Header.Set("SOAPAction", "http://roblox.com/OpenJobEx")
 
 	res, err := p.client.Do(req)
 	if err != nil {
