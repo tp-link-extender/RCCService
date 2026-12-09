@@ -92,6 +92,19 @@ func findPid(port int) (int, error) {
 	return strconv.Atoi(strings.TrimSpace(string(out)))
 }
 
+// findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
+func findRCCExe() (string, error) {
+	var err error
+
+	for _, path := range []string{exePathHere, exePathParent} {
+		if _, err = os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+
+	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
+}
+
 // stopRenewing ends a job's lease renewal. Crash cleanup, closing and failed submits can race to do this, and closing the channel twice would panic
 func (j *job) stopRenewing() {
 	j.stopOnce.Do(func() {
@@ -253,19 +266,6 @@ func (p *pool) freeRenderSlot(id string) {
 	}
 
 	p.removeJob(j)
-}
-
-// findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
-func findRCCExe() (string, error) {
-	var err error
-
-	for _, path := range []string{exePathHere, exePathParent} {
-		if _, err = os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-
-	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
 }
 
 // rccArgv is the command line that starts an RCC instance on a port
