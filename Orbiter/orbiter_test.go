@@ -12,7 +12,11 @@ import (
 const testKey = "0123456789abcdef-long"
 
 func TestHostJobSOAPDoesNotRescanScript(t *testing.T) {
-	o := &orbiter{pool: &pool{expiration: "300"}}
+	o := &orbiter{
+		pool: &pool{
+			expiration: "300",
+		},
+	}
 	soap := o.hostJobSOAP(42, "print(_TASK_ID, _EXPIRATION, _HOST_SCRIPT)")
 
 	if !strings.Contains(soap, "<ns1:id>42</ns1:id>") {

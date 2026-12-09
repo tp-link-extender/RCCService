@@ -180,7 +180,6 @@ func TestReadPingBodyStopsGzipBombs(t *testing.T) {
 
 func TestRenderSOAPDoesNotRescanScript(t *testing.T) {
 	soap := renderSOAP("job1", "print(_TASK_ID, _RENDER_SCRIPT)")
-
 	if !strings.Contains(soap, "<ns1:id>job1</ns1:id>") {
 		t.Errorf("render SOAP does not carry the job id:\n%s", soap)
 	}

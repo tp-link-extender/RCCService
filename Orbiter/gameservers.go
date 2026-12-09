@@ -278,11 +278,7 @@ func (o *orbiter) hostJobSOAP(id int, script string) string {
 	full := epilogue + "\n\n" + script
 
 	// o.pool.expiration is not the raw env, which uses 0 for "never"
-	return strings.NewReplacer(
-		"_TASK_ID", xmlText.Replace(strconv.Itoa(id)),
-		"_EXPIRATION", o.pool.expiration,
-		"_HOST_SCRIPT", xmlText.Replace(full)+"  ",
-	).Replace(hostTemplate)
+	return strings.NewReplacer("_TASK_ID", xmlText.Replace(strconv.Itoa(id)), "_EXPIRATION", o.pool.expiration, "_HOST_SCRIPT", xmlText.Replace(full)+"  ").Replace(hostTemplate)
 }
 
 // listRoute serves the Site's gameserver list: [[placeId, {pid, startTime, status}], ...]
