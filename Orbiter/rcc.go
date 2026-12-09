@@ -87,27 +87,6 @@ func Logr(txt string) {
 	fmt.Print("\r", time.Now().Format("2006/01/02, 15:04:05  "), txt)
 }
 
-// findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
-func findRCCExe() (string, error) {
-	var err error
-
-	for _, path := range []string{exePathHere, exePathParent} {
-		if _, err = os.Stat(path); err != nil {
-			continue
-		}
-
-		for _, dll := range rccDLLs {
-			if err := checkDLL(filepath.Join(filepath.Dir(path), dll)); err != nil {
-				return "", fmt.Errorf("RCCService at %s needs %s beside it: %w", path, dll, err)
-			}
-		}
-
-		return path, nil
-	}
-
-	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
-}
-
 // checkDLL reports whether path is a DLL at all: present, and carrying the MZ header every Windows DLL starts with. A placeholder or truncated restore fails the header check instead of killing RCC at load time.
 func checkDLL(path string) error {
 	f, err := os.Open(path)
@@ -128,6 +107,27 @@ func checkDLL(path string) error {
 	}
 
 	return nil
+}
+
+// findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
+func findRCCExe() (string, error) {
+	var err error
+
+	for _, path := range []string{exePathHere, exePathParent} {
+		if _, err = os.Stat(path); err != nil {
+			continue
+		}
+
+		for _, dll := range rccDLLs {
+			if err := checkDLL(filepath.Join(filepath.Dir(path), dll)); err != nil {
+				return "", fmt.Errorf("RCCService at %s needs %s beside it: %w", path, dll, err)
+			}
+		}
+
+		return path, nil
+	}
+
+	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
 }
 
 // stopRenewing ends a job's lease renewal. Crash cleanup, closing and failed submits can race to do this, and closing the channel twice would panic
