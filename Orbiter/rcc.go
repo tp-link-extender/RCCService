@@ -74,8 +74,13 @@ const (
 	renewAt = 2
 )
 
-// errSOAPFault marks an RCC response carrying a SOAP fault, which this RCC build returns for malformed requests instead of proper HTTP errors
-var errSOAPFault = errors.New("RCCService returned a SOAP fault")
+var (
+	// errSOAPFault marks an RCC response carrying a SOAP fault, which this RCC build returns for malformed requests instead of proper HTTP errors
+	errSOAPFault = errors.New("RCCService returned a SOAP fault")
+
+	// rccDLLs are the non-system DLLs RCCService.exe imports from its own folder. A missing or invalid one kills the process at load time, behind a dialog nobody at the machine may see, so spawn checks for them up front
+	rccDLLs = []string{"fmod.dll", "VMProtectSDK32.dll", "msvcp110.dll", "msvcr110.dll", "OPENGL32.dll"}
+)
 
 // Logr writes a line that the next Log overwrites, for progress that updates in place
 func Logr(txt string) {
@@ -87,12 +92,42 @@ func findRCCExe() (string, error) {
 	var err error
 
 	for _, path := range []string{exePathHere, exePathParent} {
-		if _, err = os.Stat(path); err == nil {
-			return path, nil
+		if _, err = os.Stat(path); err != nil {
+			continue
 		}
+
+		for _, dll := range rccDLLs {
+			if err := checkDLL(filepath.Join(filepath.Dir(path), dll)); err != nil {
+				return "", fmt.Errorf("RCCService at %s needs %s beside it: %w", path, dll, err)
+			}
+		}
+
+		return path, nil
 	}
 
 	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
+}
+
+// checkDLL reports whether path is a DLL at all: present, and carrying the MZ header every Windows DLL starts with. A placeholder or truncated restore fails the header check instead of killing RCC at load time.
+func checkDLL(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+
+	defer f.Close()
+
+	var magic [2]byte
+
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return fmt.Errorf("%s is too short to be a DLL: %w", path, err)
+	}
+
+	if magic != [2]byte{'M', 'Z'} {
+		return fmt.Errorf("%s is not a valid DLL (no MZ header), restore it from git", path)
+	}
+
+	return nil
 }
 
 // stopRenewing ends a job's lease renewal. Crash cleanup, closing and failed submits can race to do this, and closing the channel twice would panic

@@ -41,6 +41,12 @@ func TestFindRCCExe(t *testing.T) {
 		if err := os.WriteFile(path, nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
+
+		for _, dll := range rccDLLs {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), dll), []byte{'M', 'Z'}, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 
 	t.Run("prefers the working directory", func(t *testing.T) {
@@ -67,6 +73,35 @@ func TestFindRCCExe(t *testing.T) {
 
 		if got, err := findRCCExe(); err != nil || got != exePathParent {
 			t.Errorf("findRCCExe = %q, %v, want %q", got, err, exePathParent)
+		}
+	})
+	t.Run("refuses when a DLL is missing", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		writeExe(t, exePathHere)
+
+		if err := os.Remove(filepath.Join("RCCService", "fmod.dll")); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := findRCCExe()
+		if err == nil {
+			t.Fatalf("findRCCExe = %q, want a missing-DLL refusal", got)
+		}
+
+		if !strings.Contains(err.Error(), "fmod.dll") || !strings.Contains(err.Error(), exePathHere) {
+			t.Errorf("error %q does not name the missing DLL and the executable it belongs beside", err)
+		}
+	})
+	t.Run("refuses a file that is not a DLL", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		writeExe(t, exePathHere)
+
+		if err := os.WriteFile(filepath.Join("RCCService", "fmod.dll"), []byte("placeholder\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := findRCCExe(); err == nil || !strings.Contains(err.Error(), "not a valid DLL") {
+			t.Errorf("findRCCExe error = %v, want a not-a-valid-DLL refusal", err)
 		}
 	})
 	t.Run("refuses when neither exists", func(t *testing.T) {
