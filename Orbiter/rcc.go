@@ -334,8 +334,8 @@ func (p *pool) idleShutdown(instance *rccInstance) {
 	instance.kill()
 }
 
-// trackPid finds the pid of a detached instance, so it can be killed later
-func (i *rccInstance) trackPid() {
+// trackPid finds the pid of a detached instance, so it can be killed later. It reports whether the process appeared at all within the polling window.
+func (i *rccInstance) trackPid() bool {
 	for range 15 {
 		time.Sleep(1 * time.Second)
 
@@ -348,9 +348,11 @@ func (i *rccInstance) trackPid() {
 
 			i.mu.Unlock()
 
-			return
+			return true
 		}
 	}
+
+	return false
 }
 
 // readAndCloseBody reads an HTTP response body and closes it
@@ -505,6 +507,8 @@ func spawnDetached(i *rccInstance) error {
 // run keeps an instance's process alive until the instance is told to die
 func (p *pool) run(i *rccInstance) {
 	for {
+		Log(c.InYellow(fmt.Sprintf("Starting RCCService instance on port %d from %s", i.port, i.exe)))
+
 		switch p.spawnMode {
 		case modeDetached:
 			if err := spawnDetached(i); err != nil {
@@ -514,7 +518,10 @@ func (p *pool) run(i *rccInstance) {
 				continue
 			}
 
-			i.trackPid()
+			// a detached RCC that never appears never opened its port either, and its own console output is gone with it, so say so plainly instead of only reporting a later stop
+			if !i.trackPid() {
+				Log(c.InRed(fmt.Sprintf("RCCService did not start on port %d: no process running %s -Console %d appeared", i.port, i.exe, i.port)))
+			}
 
 			for spawnAlive(i) {
 				time.Sleep(3 * time.Second)
@@ -524,6 +531,11 @@ func (p *pool) run(i *rccInstance) {
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
+
+			// RCC loads its content and settings by relative path, so run it from its own folder like the detached mode does
+			if absExe, err := filepath.Abs(i.exe); err == nil {
+				cmd.Dir = filepath.Dir(absExe)
+			}
 
 			i.mu.Lock()
 
