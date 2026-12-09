@@ -11,6 +11,34 @@ import (
 
 const testKey = "0123456789abcdef-long"
 
+func TestHostJobSOAPDoesNotRescanScript(t *testing.T) {
+	o := &orbiter{pool: &pool{expiration: "300"}}
+	soap := o.hostJobSOAP(42, "print(_TASK_ID, _EXPIRATION, _HOST_SCRIPT)")
+
+	if !strings.Contains(soap, "<ns1:id>42</ns1:id>") {
+		t.Errorf("host SOAP does not carry the job id:\n%s", soap)
+	}
+
+	if !strings.Contains(soap, "<ns1:expirationInSeconds>300</ns1:expirationInSeconds>") {
+		t.Errorf("host SOAP does not carry the expiration:\n%s", soap)
+	}
+
+	// the only copies of any placeholder are the ones that came in with the script
+	for _, p := range []string{"_TASK_ID", "_EXPIRATION", "_HOST_SCRIPT"} {
+		if n := strings.Count(soap, p); n != 1 {
+			t.Errorf("host SOAP holds %d copies of %s, want the script's one only", n, p)
+		}
+	}
+
+	if strings.Contains(soap, "_PING_URL") {
+		t.Errorf("host SOAP still holds the epilogue's _PING_URL:\n%s", soap)
+	}
+
+	if !strings.Contains(soap, "http://127.0.0.1:64990/hostping/42") {
+		t.Errorf("host SOAP does not carry the hostping URL:\n%s", soap)
+	}
+}
+
 func TestIDToPortAndRelayOffset(t *testing.T) {
 	if got := idToPort(1); got != 10001 {
 		t.Errorf("idToPort(1) = %d", got)

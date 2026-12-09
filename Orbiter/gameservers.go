@@ -272,15 +272,17 @@ func (o *orbiter) closeRoute(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// hostJobSOAP is the OpenJobEx request for a hosted place: the reporting epilogue first, then the host script
+// hostJobSOAP is the OpenJobEx request for a hosted place: the reporting epilogue first, then the host script. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
 func (o *orbiter) hostJobSOAP(id int, script string) string {
 	epilogue := strings.ReplaceAll(hostEpilogue, "_PING_URL", hostpingURL(id))
 	full := epilogue + "\n\n" + script
-	soap := strings.ReplaceAll(hostTemplate, "_TASK_ID", xmlText.Replace(strconv.Itoa(id)))
-	soap = strings.ReplaceAll(soap, "_EXPIRATION", o.pool.expiration) // not the raw env, which uses 0 for "never"
-	soap = strings.ReplaceAll(soap, "_HOST_SCRIPT", xmlText.Replace(full)+"  ")
 
-	return soap
+	// o.pool.expiration is not the raw env, which uses 0 for "never"
+	return strings.NewReplacer(
+		"_TASK_ID", xmlText.Replace(strconv.Itoa(id)),
+		"_EXPIRATION", o.pool.expiration,
+		"_HOST_SCRIPT", xmlText.Replace(full)+"  ",
+	).Replace(hostTemplate)
 }
 
 // listRoute serves the Site's gameserver list: [[placeId, {pid, startTime, status}], ...]
