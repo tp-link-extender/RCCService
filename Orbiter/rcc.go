@@ -89,7 +89,17 @@ func findPid(port int) (int, error) {
 		return 0, err
 	}
 
-	return strconv.Atoi(strings.TrimSpace(string(out)))
+	return parsePidOutput(out)
+}
+
+// parsePidOutput reads a pid from the lookup's output. No output means no such process has appeared yet, which callers polling for it should treat as (0, nil), not a failure. When several processes match, the first pid wins.
+func parsePidOutput(out []byte) (int, error) {
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return 0, nil
+	}
+
+	return strconv.Atoi(fields[0])
 }
 
 // findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
