@@ -178,6 +178,21 @@ func TestReadPingBodyStopsGzipBombs(t *testing.T) {
 	}
 }
 
+func TestRenderSOAPDoesNotRescanScript(t *testing.T) {
+	soap := renderSOAP("job1", "print(_TASK_ID, _RENDER_SCRIPT)")
+
+	if !strings.Contains(soap, "<ns1:id>job1</ns1:id>") {
+		t.Errorf("render SOAP does not carry the job id:\n%s", soap)
+	}
+
+	// the only copies of either placeholder are the ones that came in with the script
+	for _, p := range []string{"_TASK_ID", "_RENDER_SCRIPT"} {
+		if n := strings.Count(soap, p); n != 1 {
+			t.Errorf("render SOAP holds %d copies of %s, want the script's one only", n, p)
+		}
+	}
+}
+
 func TestXMLTextEscapes(t *testing.T) {
 	const want string = `a &lt; b &amp;&amp; c &gt; d`
 

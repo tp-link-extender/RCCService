@@ -176,6 +176,11 @@ func (o *orbiter) postRenderUpdate(id string, payload []byte) error {
 	return nil
 }
 
+// renderSOAP is the BatchJobEx request for a render. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
+func renderSOAP(id, script string) string {
+	return strings.NewReplacer("_TASK_ID", xmlText.Replace(id), "_RENDER_SCRIPT", xmlText.Replace(script)).Replace(renderTemplate)
+}
+
 // renderStartRoute starts a render from the Site. The body is the render loadscript, already carrying its PING_URL (the loopback callback)
 func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 	id, ok := renderID(w, r)
@@ -197,12 +202,7 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// placeholders are filled in before the script, so a script containing one of them can't be rewritten by a later substitution
-	currentTemplate := strings.ReplaceAll(renderTemplate, "_TASK_ID", xmlText.Replace(id))
-	currentTemplate = strings.ReplaceAll(currentTemplate, "_EXPIRATION", "30")
-	currentTemplate = strings.ReplaceAll(currentTemplate, "_RENDER_SCRIPT", xmlText.Replace(string(script)))
-
-	if err := o.pool.Submit(id, "render", currentTemplate); err != nil {
+	if err := o.pool.Submit(id, "render", renderSOAP(id, string(script))); err != nil {
 		Log(c.InRed("Failed to start render " + id + ": " + err.Error()))
 		writeError(w, http.StatusInternalServerError, "failed to start render: "+err.Error())
 
