@@ -1,0 +1,47 @@
+package main
+
+import (
+	"regexp"
+	"slices"
+	"testing"
+)
+
+var placeholderPattern = regexp.MustCompile(`_[A-Z][A-Z0-9_]*`)
+
+// templatePlaceholders lists the distinct placeholders a template carries, sorted
+func templatePlaceholders(template string) []string {
+	seen := map[string]bool{}
+	var found []string
+
+	for _, p := range placeholderPattern.FindAllString(template, -1) {
+		if !seen[p] {
+			seen[p] = true
+			found = append(found, p)
+		}
+	}
+
+	slices.Sort(found)
+
+	return found
+}
+
+// TestTemplatePlaceholders pins which placeholders each template carries, so a template and the code filling it cannot drift apart unnoticed: renaming or dropping a placeholder here, or adding one without a fill, fails this test
+func TestTemplatePlaceholders(t *testing.T) {
+	cases := map[string]struct {
+		template string
+		want []string
+	}{
+		"render.xml": {renderTemplate, []string{"_RENDER_SCRIPT", "_TASK_ID"}},
+		"host.xml": {hostTemplate, []string{"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"}},
+		"renew.xml": {renewTemplate, []string{"_RENEW_SECONDS", "_TASK_ID"}},
+		"close.xml": {closeTemplate, []string{"_TASK_ID"}},
+		"hostEpilogue": {hostEpilogue, []string{"_PING_URL"}},
+		"rccHostScript": {rccHostScript, []string{"_BASE_URL", "_HOSTPING_URL", "_MAP_LOCATION", "_PLACE_ID", "_PRESENCE_PING", "_SERVER_PORT"}},
+	}
+
+	for name, tc := range cases {
+		if got := templatePlaceholders(tc.template); !slices.Equal(got, tc.want) {
+			t.Errorf("%s placeholders = %v, want %v", name, got, tc.want)
+		}
+	}
+}
