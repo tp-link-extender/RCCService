@@ -71,19 +71,6 @@ const (
 	renewAt = 2
 )
 
-// newSOAPRequest builds a SOAP POST with the headers RCCService expects
-func newSOAPRequest(port int, action, body string) (*http.Request, error) {
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://localhost:%d", port), strings.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-	req.Header.Set("SOAPAction", action)
-
-	return req, nil
-}
-
 // Logr writes a line that the next Log overwrites, for progress that updates in place
 func Logr(txt string) {
 	fmt.Print("\r", time.Now().Format("2006/01/02, 15:04:05  "), txt)
@@ -133,6 +120,19 @@ func newPool(cfg config, reserved ...int) *pool {
 	}
 
 	return p
+}
+
+// newSOAPRequest builds a SOAP POST with the headers RCCService expects
+func newSOAPRequest(port int, action, body string) (*http.Request, error) {
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://localhost:%d", port), strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
+	req.Header.Set("SOAPAction", action)
+
+	return req, nil
 }
 
 func (p *pool) allocPort() (int, error) {
@@ -249,71 +249,6 @@ func (p *pool) freeRenderSlot(id string) {
 	p.removeJob(j)
 }
 
-// readAndCloseBody reads an HTTP response body and closes it
-func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
-	defer body.Close()
-
-	return io.ReadAll(body)
-}
-
-// renewLoop keeps a hosting job's lease renewed while the pool holds it
-func (p *pool) renewLoop(j *job) {
-	interval := time.Duration(p.renewSeconds) * time.Second / renewAt
-	ticker := time.NewTicker(interval)
-
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-j.stopRenew:
-			return
-		case <-ticker.C:
-			instance := p.instanceOf(j)
-			if instance == nil {
-				return
-			}
-
-			instance.mu.Lock()
-
-			alive := instance.alive
-			_, stillOnInstance := instance.jobs[j.id]
-
-			instance.mu.Unlock()
-
-			if !alive || !stillOnInstance {
-				return
-			}
-
-			body := strings.ReplaceAll(renewTemplate, "_TASK_ID", xmlText.Replace(j.id))
-			body = strings.ReplaceAll(body, "_RENEW_SECONDS", strconv.Itoa(p.renewSeconds))
-
-			req, err := newSOAPRequest(instance.port, "http://roblox.com/RenewLease", body)
-			if err != nil {
-				Log(c.InYellow(fmt.Sprintf("Failed to create lease renewal request for job %s: %s", j.id, err.Error())))
-				continue
-			}
-
-			res, err := p.client.Do(req)
-			if err != nil {
-				Log(c.InYellow(fmt.Sprintf("Failed to renew lease of job %s: %s", j.id, err.Error())))
-				continue
-			}
-
-			response, err := readAndCloseBody(res.Body)
-
-			if err != nil {
-				continue
-			}
-
-			// a fault here likely means the renew template doesn't fit this RCC build; log it instead of sending more renewals for nothing
-			if strings.Contains(string(response), "SOAP-ENV:Fault") {
-				Log(c.InRed(fmt.Sprintf("RCCService rejected lease renewal of job %s: %s; stopping renewals", j.id, string(response))))
-				return
-			}
-		}
-	}
-}
-
 // rccArgv is the command line that starts an RCC instance on a port
 func rccArgv(port int) []string {
 	argv := []string{exePath, "-Console", strconv.Itoa(port)}
@@ -370,6 +305,32 @@ func (p *pool) idleShutdown(instance *rccInstance) {
 	instance.kill()
 }
 
+// trackPid finds the pid of a detached instance, so it can be killed later
+func (i *rccInstance) trackPid() {
+	for range 15 {
+		time.Sleep(1 * time.Second)
+
+		if pid, err := findPid(i.port); err != nil {
+			Log(c.InYellow(fmt.Sprintf("Pid lookup failed for instance %d: %v", i.port, err)))
+		} else if pid > 0 {
+			i.mu.Lock()
+
+			i.pid = pid
+
+			i.mu.Unlock()
+
+			return
+		}
+	}
+}
+
+// readAndCloseBody reads an HTTP response body and closes it
+func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
+	defer body.Close()
+
+	return io.ReadAll(body)
+}
+
 // CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
 func (p *pool) CloseJob(id string) {
 	j := p.getJob(id)
@@ -393,9 +354,7 @@ func (p *pool) CloseJob(id string) {
 				if res, err := p.client.Do(req); err != nil {
 					Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
 				} else {
-					response, err := readAndCloseBody(res.Body)
-
-					if err != nil {
+					if response, err := readAndCloseBody(res.Body); err != nil {
 						Log(c.InRed(fmt.Sprintf("Failed to read close response for job %s: %s", id, err.Error())))
 					} else if strings.Contains(string(response), "SOAP-ENV:Fault") {
 						Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
@@ -413,21 +372,59 @@ func (p *pool) CloseJob(id string) {
 	})
 }
 
-// trackPid finds the pid of a detached instance, so it can be killed later
-func (i *rccInstance) trackPid() {
-	for range 15 {
-		time.Sleep(1 * time.Second)
+// renewLoop keeps a hosting job's lease renewed while the pool holds it
+func (p *pool) renewLoop(j *job) {
+	interval := time.Duration(p.renewSeconds) * time.Second / renewAt
+	ticker := time.NewTicker(interval)
 
-		if pid, err := findPid(i.port); err != nil {
-			Log(c.InYellow(fmt.Sprintf("Pid lookup failed for instance %d: %v", i.port, err)))
-		} else if pid > 0 {
-			i.mu.Lock()
+	defer ticker.Stop()
 
-			i.pid = pid
-
-			i.mu.Unlock()
-
+	for {
+		select {
+		case <-j.stopRenew:
 			return
+		case <-ticker.C:
+			instance := p.instanceOf(j)
+			if instance == nil {
+				return
+			}
+
+			instance.mu.Lock()
+
+			alive := instance.alive
+			_, stillOnInstance := instance.jobs[j.id]
+
+			instance.mu.Unlock()
+
+			if !alive || !stillOnInstance {
+				return
+			}
+
+			body := strings.ReplaceAll(renewTemplate, "_TASK_ID", xmlText.Replace(j.id))
+			body = strings.ReplaceAll(body, "_RENEW_SECONDS", strconv.Itoa(p.renewSeconds))
+
+			req, err := newSOAPRequest(instance.port, "http://roblox.com/RenewLease", body)
+			if err != nil {
+				Log(c.InYellow(fmt.Sprintf("Failed to create lease renewal request for job %s: %s", j.id, err.Error())))
+				continue
+			}
+
+			res, err := p.client.Do(req)
+			if err != nil {
+				Log(c.InYellow(fmt.Sprintf("Failed to renew lease of job %s: %s", j.id, err.Error())))
+				continue
+			}
+
+			response, err := readAndCloseBody(res.Body)
+			if err != nil {
+				continue
+			}
+
+			// a fault here likely means the renew template doesn't fit this RCC build; log it instead of sending more renewals for nothing
+			if strings.Contains(string(response), "SOAP-ENV:Fault") {
+				Log(c.InRed(fmt.Sprintf("RCCService rejected lease renewal of job %s: %s; stopping renewals", j.id, string(response))))
+				return
+			}
 		}
 	}
 }
@@ -678,7 +675,6 @@ func (p *pool) Submit(id, kind, soap string) error {
 	}
 
 	response, err := readAndCloseBody(res.Body)
-
 	if err != nil {
 		return fail(fmt.Errorf("read RCCService response: %w", err))
 	}

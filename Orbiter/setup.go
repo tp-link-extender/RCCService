@@ -33,28 +33,6 @@ func checkVersion(version string) error {
 	return nil
 }
 
-// setupURL returns an absolute setup domain; a domain with a scheme, such as http://localhost:63488 for dev, is used as it is
-func setupURL(domain string) string {
-	if found := strings.Contains(domain, "://"); !found {
-		return "https://" + domain
-	}
-
-	return domain
-}
-
-// versionInstalled reports whether a version directory holds a finished install. A directory installed before the marker existed is still usable when its Studio executable is there
-func versionInstalled(version string) bool {
-	dir := versionPathStart + version
-
-	if _, err := os.Stat(filepath.Join(dir, setupCompleteMarker)); err == nil {
-		return true
-	}
-
-	_, err := os.Stat(filepath.Join(dir, exeName))
-
-	return err == nil
-}
-
 // extractVersion writes a tar stream's contents into dir, which is rooted so entries such as ../x can't write outside it
 func extractVersion(r io.Reader, dir string) error {
 	root, err := os.OpenRoot(dir)
@@ -103,6 +81,28 @@ func extractVersion(r io.Reader, dir string) error {
 	}
 
 	return nil
+}
+
+// setupURL returns an absolute setup domain; a domain with a scheme, such as http://localhost:63488 for dev, is used as it is
+func setupURL(domain string) string {
+	if found := strings.Contains(domain, "://"); !found {
+		return "https://" + domain
+	}
+
+	return domain
+}
+
+// versionInstalled reports whether a version directory holds a finished install. A directory installed before the marker existed is still usable when its Studio executable is there
+func versionInstalled(version string) bool {
+	dir := versionPathStart + version
+
+	if _, err := os.Stat(filepath.Join(dir, setupCompleteMarker)); err == nil {
+		return true
+	}
+
+	_, err := os.Stat(filepath.Join(dir, exeName))
+
+	return err == nil
 }
 
 // InstallSetup downloads and extracts a 2013 client version from the setup domain

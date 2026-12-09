@@ -9,37 +9,15 @@ import (
 
 type testReadCloser struct {
 	io.Reader
+
 	closed bool
-}
-
-func (r *testReadCloser) Close() error {
-	r.closed = true
-
-	return nil
-}
-
-func TestReadAndCloseBody(t *testing.T) {
-	body := &testReadCloser{Reader: strings.NewReader("response body")}
-
-	got, err := readAndCloseBody(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if string(got) != "response body" {
-		t.Errorf("body = %q, want %q", got, "response body")
-	}
-
-	if !body.closed {
-		t.Error("body was not closed")
-	}
 }
 
 func TestNewSOAPRequest(t *testing.T) {
 	const (
-		port   = 12345
+		port = 12345
 		action = "http://roblox.com/OpenJobEx"
-		body   = "<OpenJobEx/>"
+		body = "<OpenJobEx/>"
 	)
 
 	req, err := newSOAPRequest(port, action, body)
@@ -71,4 +49,29 @@ func TestNewSOAPRequest(t *testing.T) {
 	if string(gotBody) != body {
 		t.Errorf("body = %q, want %q", gotBody, body)
 	}
+}
+
+func TestReadAndCloseBody(t *testing.T) {
+	body := &testReadCloser{
+		Reader: strings.NewReader("response body"),
+	}
+
+	got, err := readAndCloseBody(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(got) != "response body" {
+		t.Errorf("body = %q, want %q", got, "response body")
+	}
+
+	if !body.closed {
+		t.Error("body was not closed")
+	}
+}
+
+func (r *testReadCloser) Close() error {
+	r.closed = true
+
+	return nil
 }

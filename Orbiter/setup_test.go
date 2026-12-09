@@ -29,6 +29,56 @@ func TestCheckVersion(t *testing.T) {
 	}
 }
 
+func TestInstallSetupRejectsANonNameVersion(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	// no request should be made, so the URL doesn't matter
+	if err := InstallSetup("127.0.0.1:1", "../../escape"); err == nil {
+		t.Fatal("an escaping version was accepted")
+	}
+
+	if _, err := os.Stat("../escape"); !os.IsNotExist(err) {
+		t.Errorf("a directory was created outside Versions")
+	}
+}
+
+func TestVersionInstalledAcceptsAnOldInstall(t *testing.T) {
+	const old string = versionPathStart + "1.2.3"
+
+	t.Chdir(t.TempDir())
+
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// an install made before the marker existed still has the executable but no marker
+	if err := os.WriteFile(filepath.Join(old, exeName), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !versionInstalled("1.2.3") {
+		t.Errorf("an old install with its executable was treated as missing")
+	}
+}
+
+// setupServer serves an archive at /2013/<version>, like the setup domain
+func setupServer(t *testing.T, archive []byte) *httptest.Server {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/2013/1.2.3" {
+			http.NotFound(w, r)
+			return
+		}
+
+		w.Write(archive)
+	}))
+
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
 // tarGz builds a gzipped tar of files, and any parent directories
 func tarGz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
@@ -63,31 +113,10 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// setupServer serves an archive at /2013/<version>, like the setup domain
-func setupServer(t *testing.T, archive []byte) *httptest.Server {
-	t.Helper()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/2013/1.2.3" {
-			http.NotFound(w, r)
-			return
-		}
-
-		w.Write(archive)
-	}))
-
-	t.Cleanup(srv.Close)
-
-	return srv
-}
-
 func TestInstallSetupExtractsAndMarks(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	srv := setupServer(t, tarGz(t, map[string]string{
-		"MercuryStudioBeta.exe": "binary",
-		"content/fonts.txt": "font",
-	}))
+	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary", "content/fonts.txt": "font"}))
 
 	if err := InstallSetup(srv.URL, "1.2.3"); err != nil {
 		t.Fatal(err)
@@ -137,37 +166,5 @@ func TestInstallSetupReplacesAnUnfinishedVersion(t *testing.T) {
 
 	if !versionInstalled("1.2.3") {
 		t.Errorf("the replaced version was not marked as installed")
-	}
-}
-
-func TestVersionInstalledAcceptsAnOldInstall(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	old := versionPathStart + "1.2.3"
-
-	if err := os.MkdirAll(old, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// an install made before the marker existed still has the executable but no marker
-	if err := os.WriteFile(filepath.Join(old, exeName), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if !versionInstalled("1.2.3") {
-		t.Errorf("an old install with its executable was treated as missing")
-	}
-}
-
-func TestInstallSetupRejectsANonNameVersion(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	// no request should be made, so the URL doesn't matter
-	if err := InstallSetup("127.0.0.1:1", "../../escape"); err == nil {
-		t.Fatal("an escaping version was accepted")
-	}
-
-	if _, err := os.Stat("../escape"); !os.IsNotExist(err) {
-		t.Errorf("a directory was created outside Versions")
 	}
 }

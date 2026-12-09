@@ -104,7 +104,6 @@ func (r *udpRelay) run() {
 		if sessions[key] == s {
 			delete(sessions, key)
 		}
-
 		mu.Unlock()
 	}
 
