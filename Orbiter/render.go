@@ -15,7 +15,6 @@ import (
 
 	c "github.com/TwiN/go-color"
 	"github.com/kovidgoyal/imaging"
-	. "github.com/tp-link-extender/RCCService/Shared"
 )
 
 const (

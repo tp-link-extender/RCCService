@@ -7,7 +7,6 @@ require (
 	github.com/caddyserver/certmagic v0.25.2
 	github.com/joho/godotenv v1.5.1
 	github.com/kovidgoyal/imaging v1.8.20
-	github.com/tp-link-extender/RCCService/Shared v0.0.0-00010101000000-000000000000
 )
 
 require (
@@ -32,5 +31,3 @@ require (
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/tools v0.51.0 // indirect
 )
-
-replace github.com/tp-link-extender/RCCService/Shared => ../Shared

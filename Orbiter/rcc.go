@@ -17,7 +17,6 @@ import (
 	"time"
 
 	c "github.com/TwiN/go-color"
-	. "github.com/tp-link-extender/RCCService/Shared"
 )
 
 type (

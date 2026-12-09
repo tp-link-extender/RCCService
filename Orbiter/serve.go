@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	c "github.com/TwiN/go-color"
-	. "github.com/tp-link-extender/RCCService/Shared"
 )
 
 // serveScript is a place's serve loadscript from the Site, handed to one Studio process

@@ -9,7 +9,6 @@ import (
 	c "github.com/TwiN/go-color"
 	"github.com/caddyserver/certmagic"
 	env "github.com/joho/godotenv"
-	. "github.com/tp-link-extender/RCCService/Shared"
 )
 
 // servePublic serves the browsers' status streams. In dev it's plain HTTP on :64992; in production it's gs.{DOMAIN} on 443, with certificates from certmagic
