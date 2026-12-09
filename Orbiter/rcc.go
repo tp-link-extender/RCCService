@@ -23,6 +23,7 @@ type (
 	// a single RCCService process, tied to a dedicated port with `-Console <port>`
 	rccInstance struct {
 		port int
+		exe string // resolved RCCService executable path, from findRCCExe
 
 		// dedicated workload: "render" or "host"; instances never change kind
 		kind string
@@ -59,7 +60,9 @@ type (
 )
 
 const (
-	exePath = "./RCCService/RCCService.exe"
+	// RCCService.exe sits in the RCCService directory. It is looked for in the working directory first, then in its parent, since the Orbiter is usually run from the Orbiter directory of a checkout, with RCCService beside it
+	exePathHere = "./RCCService/RCCService.exe"
+	exePathParent = "../RCCService/RCCService.exe"
 
 	// how many ports above the base a pool may use for RCC instances
 	portWindow = 10000
@@ -252,9 +255,22 @@ func (p *pool) freeRenderSlot(id string) {
 	p.removeJob(j)
 }
 
+// findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
+func findRCCExe() (string, error) {
+	var err error
+
+	for _, path := range []string{exePathHere, exePathParent} {
+		if _, err = os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+
+	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
+}
+
 // rccArgv is the command line that starts an RCC instance on a port
-func rccArgv(port int) []string {
-	argv := []string{exePath, "-Console", strconv.Itoa(port)}
+func rccArgv(exe string, port int) []string {
+	argv := []string{exe, "-Console", strconv.Itoa(port)}
 
 	if runtime.GOOS != "windows" {
 		argv = append([]string{"wine"}, argv...)
@@ -464,7 +480,7 @@ func spawnAlive(i *rccInstance) bool {
 
 // spawnDetached launches an RCCService instance exactly like a manual start: a fully detached, separate console process. Liveness is polled instead of waiting on process handles
 func spawnDetached(i *rccInstance) error {
-	absExe, err := filepath.Abs(exePath)
+	absExe, err := filepath.Abs(i.exe)
 	if err != nil {
 		return err
 	}
@@ -494,7 +510,7 @@ func (p *pool) run(i *rccInstance) {
 				time.Sleep(3 * time.Second)
 			}
 		default:
-			argv := rccArgv(i.port)
+			argv := rccArgv(i.exe, i.port)
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
@@ -557,6 +573,11 @@ func (p *pool) run(i *rccInstance) {
 
 // spawn adds an instance to the pool and starts its process on a newly allocated port
 func (p *pool) spawn(kind string) (*rccInstance, error) {
+	exe, err := findRCCExe()
+	if err != nil {
+		return nil, err
+	}
+
 	port, err := p.allocPort()
 	if err != nil {
 		return nil, err
@@ -564,6 +585,7 @@ func (p *pool) spawn(kind string) (*rccInstance, error) {
 
 	instance := &rccInstance{
 		port: port,
+		exe: exe,
 		kind: kind,
 		jobs: make(map[string]*job),
 		alive: true,

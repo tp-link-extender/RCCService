@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -119,18 +121,101 @@ func TestNewSOAPRequest(t *testing.T) {
 	}
 }
 
-func TestRCCArgv(t *testing.T) {
-	argv := rccArgv(64989)
+func TestFindRCCExe(t *testing.T) {
+	writeExe := func(t *testing.T, path string) {
+		t.Helper()
 
-	if joined := strings.Join(argv, " "); !strings.Contains(joined, exePath) || !strings.Contains(joined, "-Console 64989") {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("prefers the working directory", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		writeExe(t, exePathHere)
+		writeExe(t, filepath.Join("..", "RCCService", "RCCService.exe"))
+
+		if got, err := findRCCExe(); err != nil || got != exePathHere {
+			t.Errorf("findRCCExe = %q, %v, want %q", got, err, exePathHere)
+		}
+	})
+
+	t.Run("falls back to the parent directory", func(t *testing.T) {
+		outer := t.TempDir()
+		writeExe(t, filepath.Join(outer, "RCCService", "RCCService.exe"))
+
+		inner := filepath.Join(outer, "Orbiter")
+
+		if err := os.MkdirAll(inner, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Chdir(inner)
+
+		if got, err := findRCCExe(); err != nil || got != exePathParent {
+			t.Errorf("findRCCExe = %q, %v, want %q", got, err, exePathParent)
+		}
+	})
+
+	t.Run("refuses when neither exists", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		got, err := findRCCExe()
+		if err == nil {
+			t.Fatalf("findRCCExe = %q, want a not-found error", got)
+		}
+
+		for _, path := range []string{exePathHere, exePathParent} {
+			if !strings.Contains(err.Error(), path) {
+				t.Errorf("error %q does not name %s", err, path)
+			}
+		}
+	})
+}
+
+func TestSpawnRefusesAMissingExecutable(t *testing.T) {
+	// a scratch directory has no RCCService beside it or above it
+	t.Chdir(t.TempDir())
+
+	if _, err := findRCCExe(); err == nil {
+		t.Skip("an RCCService executable is reachable from the scratch directory")
+	}
+
+	p := &pool{
+		jobs: map[string]*job{},
+		reserved: map[int]struct{}{},
+	}
+
+	if inst, err := p.spawn("render"); inst != nil || err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("spawn = %v, %v, want an immediate not-found refusal", inst, err)
+	}
+
+	if len(p.instances) != 0 || len(p.reserved) != 0 {
+		t.Errorf("a refused spawn still registered an instance or reserved a port")
+	}
+
+	// startup surfaces the same problem at once, instead of timing out on a process that will never start
+	if err := p.start(); err == nil || !strings.Contains(err.Error(), "spawn initial RCCService instance") {
+		t.Errorf("start error = %v, want the spawn refusal wrapped", err)
+	}
+}
+
+func TestRCCArgv(t *testing.T) {
+	argv := rccArgv(exePathParent, 64989)
+
+	if joined := strings.Join(argv, " "); !strings.Contains(joined, exePathParent) || !strings.Contains(joined, "-Console 64989") {
 		t.Errorf("argv = %v, want the RCC exe with -Console 64989", argv)
 	}
 
 	if runtime.GOOS == "windows" {
-		if len(argv) != 3 || argv[0] != exePath {
+		if len(argv) != 3 || argv[0] != exePathParent {
 			t.Errorf("on Windows argv should start with the exe directly: %v", argv)
 		}
-	} else if len(argv) != 4 || argv[0] != "wine" || argv[1] != exePath {
+	} else if len(argv) != 4 || argv[0] != "wine" || argv[1] != exePathParent {
 		t.Errorf("off Windows argv should be prefixed with wine: %v", argv)
 	}
 }
