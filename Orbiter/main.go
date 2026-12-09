@@ -17,7 +17,7 @@ import (
 // certLogger is certmagic's logger, with timestamps in Log's format instead of certmagic's default epoch-float encoding, which is how its lines otherwise stand out from every other Orbiter line
 func certLogger(w io.Writer) *zap.Logger {
 	encConfig := zap.NewProductionEncoderConfig()
-	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout("2006/01/02, 15:04:05")
+	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout(logTimeFormat)
 
 	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
 }

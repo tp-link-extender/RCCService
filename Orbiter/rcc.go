@@ -614,7 +614,7 @@ func (p *pool) run(i *rccInstance) {
 			i.mu.Unlock()
 
 			if err := cmd.Run(); err != nil {
-				fmt.Println(err)
+				Log(err.Error())
 			}
 		}
 
