@@ -176,6 +176,27 @@ func TestNewSOAPRequest(t *testing.T) {
 	}
 }
 
+func TestParsePidOutput(t *testing.T) {
+	// no output yet is a process that has not appeared, not a failed lookup
+	for _, out := range []string{"", "  \n"} {
+		if pid, err := parsePidOutput([]byte(out)); pid != 0 || err != nil {
+			t.Errorf("parsePidOutput(%q) = %d, %v, want 0, nil", out, pid, err)
+		}
+	}
+
+	if pid, err := parsePidOutput([]byte("1234\n")); pid != 1234 || err != nil {
+		t.Errorf("parsePidOutput(single pid) = %d, %v, want 1234, nil", pid, err)
+	}
+
+	if pid, err := parsePidOutput([]byte("1234\n5678\n")); pid != 1234 || err != nil {
+		t.Errorf("parsePidOutput(several pids) = %d, %v, want the first, 1234, nil", pid, err)
+	}
+
+	if _, err := parsePidOutput([]byte("not-a-pid")); err == nil {
+		t.Errorf("parsePidOutput(garbage) succeeded, want an error")
+	}
+}
+
 func TestRCCArgv(t *testing.T) {
 	argv := rccArgv(exePathParent, 64989)
 
@@ -486,27 +507,6 @@ func TestAllocPortSkipsReservedAndInUse(t *testing.T) {
 
 	if _, err := exhausted.allocPort(); err == nil || !strings.Contains(err.Error(), "no available ports") {
 		t.Errorf("allocPort on a full window = %v, want no available ports", err)
-	}
-}
-
-func TestParsePidOutput(t *testing.T) {
-	// no output yet is a process that has not appeared, not a failed lookup
-	for _, out := range []string{"", "  \n"} {
-		if pid, err := parsePidOutput([]byte(out)); pid != 0 || err != nil {
-			t.Errorf("parsePidOutput(%q) = %d, %v, want 0, nil", out, pid, err)
-		}
-	}
-
-	if pid, err := parsePidOutput([]byte("1234\n")); pid != 1234 || err != nil {
-		t.Errorf("parsePidOutput(single pid) = %d, %v, want 1234, nil", pid, err)
-	}
-
-	if pid, err := parsePidOutput([]byte("1234\n5678\n")); pid != 1234 || err != nil {
-		t.Errorf("parsePidOutput(several pids) = %d, %v, want the first, 1234, nil", pid, err)
-	}
-
-	if _, err := parsePidOutput([]byte("not-a-pid")); err == nil {
-		t.Errorf("parsePidOutput(garbage) succeeded, want an error")
 	}
 }
 

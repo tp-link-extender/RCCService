@@ -82,26 +82,6 @@ func Logr(txt string) {
 	fmt.Print("\r", time.Now().Format("2006/01/02, 15:04:05  "), txt)
 }
 
-// findPid looks up the pid of the RCCService process running a -Console <port>
-func findPid(port int) (int, error) {
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(port)+`') }).ProcessId`).Output()
-	if err != nil {
-		return 0, err
-	}
-
-	return parsePidOutput(out)
-}
-
-// parsePidOutput reads a pid from the lookup's output. No output means no such process has appeared yet, which callers polling for it should treat as (0, nil), not a failure. When several processes match, the first pid wins.
-func parsePidOutput(out []byte) (int, error) {
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 {
-		return 0, nil
-	}
-
-	return strconv.Atoi(fields[0])
-}
-
 // findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
 func findRCCExe() (string, error) {
 	var err error
@@ -162,6 +142,26 @@ func newSOAPRequest(port int, action, body string) (*http.Request, error) {
 	req.Header.Set("SOAPAction", action)
 
 	return req, nil
+}
+
+// parsePidOutput reads a pid from the lookup's output. No output means no such process has appeared yet, which callers polling for it should treat as (0, nil), not a failure. When several processes match, the first pid wins.
+func parsePidOutput(out []byte) (int, error) {
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return 0, nil
+	}
+
+	return strconv.Atoi(fields[0])
+}
+
+// findPid looks up the pid of the RCCService process running a -Console <port>
+func findPid(port int) (int, error) {
+	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(port)+`') }).ProcessId`).Output()
+	if err != nil {
+		return 0, err
+	}
+
+	return parsePidOutput(out)
 }
 
 func (p *pool) allocPort() (int, error) {
