@@ -107,6 +107,30 @@ func checkDLL(path string) error {
 	return nil
 }
 
+// checkSystemDLLs reports whether every dll is installed under root's system directories. A 32-bit process finds a DLL in either System32 (through WOW64 redirection) or SysWOW64, so either location counts.
+func checkSystemDLLs(dlls []string, root string) error {
+	if root == "" {
+		root = `C:\Windows`
+	}
+
+	for _, dll := range dlls {
+		var found bool
+
+		for _, dir := range []string{"System32", "SysWOW64"} {
+			if err := checkDLL(filepath.Join(root, dir, dll)); err == nil {
+				found = true
+				break
+			}
+		}
+
+		if !found {
+			return fmt.Errorf("RCCService needs the system DLL %s, which is not installed: install the DirectX End-User Runtime (June 2010)", dll)
+		}
+	}
+
+	return nil
+}
+
 // findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
 func findRCCExe() (string, error) {
 	var err error
@@ -132,31 +156,6 @@ func findRCCExe() (string, error) {
 	}
 
 	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
-}
-
-// checkSystemDLLs reports whether every dll is installed under root's system directories. A 32-bit process finds a DLL in either System32 (through WOW64 redirection) or SysWOW64, so either location counts.
-func checkSystemDLLs(dlls []string, root string) error {
-	if root == "" {
-		root = `C:\Windows`
-	}
-
-	for _, dll := range dlls {
-		found := false
-
-		for _, dir := range []string{"System32", "SysWOW64"} {
-			if err := checkDLL(filepath.Join(root, dir, dll)); err == nil {
-				found = true
-
-				break
-			}
-		}
-
-		if !found {
-			return fmt.Errorf("RCCService needs the system DLL %s, which is not installed: install the DirectX End-User Runtime (June 2010)", dll)
-		}
-	}
-
-	return nil
 }
 
 // stopRenewing ends a job's lease renewal. Crash cleanup, closing and failed submits can race to do this, and closing the channel twice would panic

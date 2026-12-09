@@ -30,6 +30,46 @@ type (
 	}
 )
 
+func TestCheckSystemDLLs(t *testing.T) {
+	writeDLL := func(t *testing.T, root, dir string, content []byte) {
+		t.Helper()
+
+		path := filepath.Join(root, dir, "d3dx9_43.dll")
+
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("missing everywhere", func(t *testing.T) {
+		if err := checkSystemDLLs(rccSystemDLLs, t.TempDir()); err == nil || !strings.Contains(err.Error(), "d3dx9_43.dll") {
+			t.Errorf("checkSystemDLLs over an empty root = %v, want a refusal naming d3dx9_43.dll", err)
+		}
+	})
+	t.Run("found in SysWOW64", func(t *testing.T) {
+		root := t.TempDir()
+
+		writeDLL(t, root, "SysWOW64", []byte{'M', 'Z'})
+
+		if err := checkSystemDLLs(rccSystemDLLs, root); err != nil {
+			t.Errorf("checkSystemDLLs with the DLL in SysWOW64 = %v, want nil", err)
+		}
+	})
+	t.Run("a placeholder does not count", func(t *testing.T) {
+		root := t.TempDir()
+
+		writeDLL(t, root, "System32", []byte("placeholder\n"))
+
+		if err := checkSystemDLLs(rccSystemDLLs, root); err == nil {
+			t.Errorf("checkSystemDLLs accepted a placeholder file as d3dx9_43.dll")
+		}
+	})
+}
+
 func TestFindRCCExe(t *testing.T) {
 	writeExe := func(t *testing.T, path string) {
 		t.Helper()
@@ -543,48 +583,6 @@ func TestAllocPortSkipsReservedAndInUse(t *testing.T) {
 	if _, err := exhausted.allocPort(); err == nil || !strings.Contains(err.Error(), "no available ports") {
 		t.Errorf("allocPort on a full window = %v, want no available ports", err)
 	}
-}
-
-func TestCheckSystemDLLs(t *testing.T) {
-	writeDLL := func(t *testing.T, root, dir string, content []byte) {
-		t.Helper()
-
-		path := filepath.Join(root, dir, "d3dx9_43.dll")
-
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		if err := os.WriteFile(path, content, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	t.Run("missing everywhere", func(t *testing.T) {
-		err := checkSystemDLLs(rccSystemDLLs, t.TempDir())
-
-		if err == nil || !strings.Contains(err.Error(), "d3dx9_43.dll") {
-			t.Errorf("checkSystemDLLs over an empty root = %v, want a refusal naming d3dx9_43.dll", err)
-		}
-	})
-
-	t.Run("found in SysWOW64", func(t *testing.T) {
-		root := t.TempDir()
-		writeDLL(t, root, "SysWOW64", []byte{'M', 'Z'})
-
-		if err := checkSystemDLLs(rccSystemDLLs, root); err != nil {
-			t.Errorf("checkSystemDLLs with the DLL in SysWOW64 = %v, want nil", err)
-		}
-	})
-
-	t.Run("a placeholder does not count", func(t *testing.T) {
-		root := t.TempDir()
-		writeDLL(t, root, "System32", []byte("placeholder\n"))
-
-		if err := checkSystemDLLs(rccSystemDLLs, root); err == nil {
-			t.Errorf("checkSystemDLLs accepted a placeholder file as d3dx9_43.dll")
-		}
-	})
 }
 
 func TestWaitForRCCResponds(t *testing.T) {
