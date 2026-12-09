@@ -1,6 +1,6 @@
 module github.com/tp-link-extender/RCCService/Orbiter
 
-go 1.26.1
+go 1.27.5
 
 require (
 	github.com/TwiN/go-color v1.4.1
