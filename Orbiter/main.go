@@ -2,6 +2,7 @@
 package main
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -9,7 +10,17 @@ import (
 	c "github.com/TwiN/go-color"
 	"github.com/caddyserver/certmagic"
 	env "github.com/joho/godotenv"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
+
+// certLogger is certmagic's logger, with timestamps in Log's format instead of certmagic's default epoch-float encoding, which is how its lines otherwise stand out from every other Orbiter line
+func certLogger(w io.Writer) *zap.Logger {
+	encConfig := zap.NewProductionEncoderConfig()
+	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout("2006/01/02, 15:04:05")
+
+	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
+}
 
 // servePublic serves the browsers' status streams. In dev it's plain HTTP on :64992; in production it's gs.{DOMAIN} on 443, with certificates from certmagic
 func servePublic(o *orbiter, cfg config) {
@@ -23,6 +34,7 @@ func servePublic(o *orbiter, cfg config) {
 	Log(c.InCyan("~ Public status server is up on port 443 ~"))
 
 	gsDomain := "gs." + cfg.Domain
+	certmagic.Default.Logger = certLogger(os.Stdout)
 
 	if err := certmagic.HTTPS([]string{gsDomain}, o.publicMux()); err != nil {
 		Log(c.InRed("Failed to start public status server with HTTPS: " + err.Error()))

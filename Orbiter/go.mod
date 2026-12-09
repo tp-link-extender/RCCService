@@ -7,6 +7,7 @@ require (
 	github.com/caddyserver/certmagic v0.25.2
 	github.com/joho/godotenv v1.5.1
 	github.com/kovidgoyal/imaging v1.8.20
+	go.uber.org/zap v1.27.1
 )
 
 require (
@@ -20,7 +21,6 @@ require (
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	go.uber.org/zap v1.27.1 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/image v0.47.0 // indirect
