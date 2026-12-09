@@ -346,7 +346,7 @@ func (p *pool) CloseJob(id string) {
 			// this RCC build only implements CloseJob (CloseJobEx doesn't exist on it)
 			const method = "CloseJob"
 
-			body := strings.ReplaceAll(strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id)), "CloseJobEx", method)
+			body := strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id))
 
 			if req, err := newSOAPRequest(instance.port, "http://roblox.com/"+method, body); err != nil {
 				Log(c.InRed(fmt.Sprintf("Failed to create close request for job %s: %s", id, err.Error())))
@@ -400,8 +400,7 @@ func (p *pool) renewLoop(j *job) {
 				return
 			}
 
-			body := strings.ReplaceAll(renewTemplate, "_TASK_ID", xmlText.Replace(j.id))
-			body = strings.ReplaceAll(body, "_RENEW_SECONDS", strconv.Itoa(p.renewSeconds))
+			body := strings.NewReplacer("_TASK_ID", xmlText.Replace(j.id), "_RENEW_SECONDS", strconv.Itoa(p.renewSeconds)).Replace(renewTemplate)
 
 			req, err := newSOAPRequest(instance.port, "http://roblox.com/RenewLease", body)
 			if err != nil {
