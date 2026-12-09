@@ -80,6 +80,9 @@ var (
 
 	// rccDLLs are the non-system DLLs RCCService.exe imports from its own folder. A missing or invalid one kills the process at load time, behind a dialog nobody at the machine may see, so spawn checks for them up front
 	rccDLLs = []string{"fmod.dll", "VMProtectSDK32.dll", "msvcp110.dll", "msvcr110.dll", "OPENGL32.dll"}
+
+	// rccSystemDLLs are likewise imported by RCCService.exe, but shipped only with the legacy DirectX runtime rather than in the RCCService folder, and often absent on a modern Windows install. They are checked in the system directories instead.
+	rccSystemDLLs = []string{"d3dx9_43.dll"}
 )
 
 // checkDLL reports whether path is a DLL at all: present, and carrying the MZ header every Windows DLL starts with. A placeholder or truncated restore fails the header check instead of killing RCC at load time.
@@ -119,10 +122,41 @@ func findRCCExe() (string, error) {
 			}
 		}
 
+		if runtime.GOOS == "windows" {
+			if err := checkSystemDLLs(rccSystemDLLs, os.Getenv("SystemRoot")); err != nil {
+				return "", err
+			}
+		}
+
 		return path, nil
 	}
 
 	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
+}
+
+// checkSystemDLLs reports whether every dll is installed under root's system directories. A 32-bit process finds a DLL in either System32 (through WOW64 redirection) or SysWOW64, so either location counts.
+func checkSystemDLLs(dlls []string, root string) error {
+	if root == "" {
+		root = `C:\Windows`
+	}
+
+	for _, dll := range dlls {
+		found := false
+
+		for _, dir := range []string{"System32", "SysWOW64"} {
+			if err := checkDLL(filepath.Join(root, dir, dll)); err == nil {
+				found = true
+
+				break
+			}
+		}
+
+		if !found {
+			return fmt.Errorf("RCCService needs the system DLL %s, which is not installed: install the DirectX End-User Runtime (June 2010)", dll)
+		}
+	}
+
+	return nil
 }
 
 // stopRenewing ends a job's lease renewal. Crash cleanup, closing and failed submits can race to do this, and closing the channel twice would panic
