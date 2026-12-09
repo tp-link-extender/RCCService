@@ -9,7 +9,10 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type testReadCloser struct {
@@ -380,6 +383,318 @@ func TestWaitForRCCResponds(t *testing.T) {
 	if err := waitForRCC(port); err != nil {
 		t.Errorf("waitForRCC on a live port = %v", err)
 	}
+}
+
+// waitFor polls cond until it holds, failing after a few seconds
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+
+	deadline := time.Now().Add(3 * time.Second)
+
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// soapCall is one request the fake RCC received
+type soapCall struct {
+	action string
+	body string
+}
+
+// testPoolWithRCC builds a pool whose one started instance listens on a real port, answering through respond
+func testPoolWithRCC(t *testing.T, respond func(w http.ResponseWriter, call soapCall)) (*pool, *rccInstance) {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+
+			respond(w, soapCall{action: r.Header.Get("SOAPAction"), body: string(body)})
+		}),
+	}
+
+	go srv.Serve(ln) //nolint:errcheck // closed by cleanup
+
+	t.Cleanup(func() {
+		srv.Close()
+	})
+
+	inst := testInstance(ln.Addr().(*net.TCPAddr).Port, "render", true, 0)
+	inst.started = true
+
+	p := &pool{
+		maxJobs: 3,
+		expiration: "300",
+		client: &http.Client{Timeout: 5 * time.Second},
+		jobs: map[string]*job{},
+		instances: []*rccInstance{inst},
+		reserved: map[int]struct{}{inst.port: {}},
+	}
+
+	return p, inst
+}
+
+func TestSubmitRegistersJobOnInstance(t *testing.T) {
+	var mu sync.Mutex
+
+	var calls []soapCall
+
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		mu.Lock()
+		calls = append(calls, call)
+		mu.Unlock()
+
+		w.Write([]byte("ok"))
+	})
+
+	if err := p.Submit("job1", "render", "<soap/>"); err != nil {
+		t.Fatal(err)
+	}
+
+	j := p.getJob("job1")
+
+	if j == nil || j.kind != "render" {
+		t.Fatalf("job = %v, want the submitted render job registered", j)
+	}
+
+	if inst.jobs["job1"] != j {
+		t.Errorf("job was not placed on its instance")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(calls) != 1 {
+		t.Fatalf("fake RCC got %d requests, want 1", len(calls))
+	}
+
+	if calls[0].action != "http://roblox.com/OpenJobEx" {
+		t.Errorf("SOAPAction = %q, want OpenJobEx", calls[0].action)
+	}
+
+	if calls[0].body != "<soap/>" {
+		t.Errorf("body = %q, want the submitted soap", calls[0].body)
+	}
+
+	if err := p.Submit("job1", "render", "<soap/>"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("duplicate submit = %v, want already exists", err)
+	}
+
+	if len(calls) != 1 {
+		t.Errorf("duplicate submit still reached RCC: %d requests", len(calls))
+	}
+}
+
+func TestSubmitFaultUndoesJob(t *testing.T) {
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		w.Write([]byte("<SOAP-ENV:Fault><faultstring>no</faultstring></SOAP-ENV:Fault>"))
+	})
+
+	err := p.Submit("job1", "render", "<soap/>")
+
+	if err == nil || !strings.Contains(err.Error(), "RCCService returned a SOAP fault") {
+		t.Fatalf("submit error = %v, want a SOAP fault error", err)
+	}
+
+	if p.getJob("job1") != nil {
+		t.Errorf("a faulted submit left the job in the pool")
+	}
+
+	if len(inst.jobs) != 0 {
+		t.Errorf("a faulted submit left the job on its instance")
+	}
+}
+
+func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
+	var mu sync.Mutex
+
+	var calls []soapCall
+
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		mu.Lock()
+		calls = append(calls, call)
+		mu.Unlock()
+
+		w.Write([]byte("ok"))
+	})
+
+	inst.kind = "host"
+
+	j := &job{id: "h1", kind: "host", instance: inst, stopRenew: make(chan struct{})}
+	p.jobs[j.id] = j
+	inst.jobs[j.id] = j
+
+	p.CloseJob("missing")
+
+	mu.Lock()
+
+	if len(calls) != 0 {
+		t.Fatalf("closing an unknown job sent %d requests", len(calls))
+	}
+
+	mu.Unlock()
+
+	p.CloseJob("h1")
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(calls) != 1 {
+		t.Fatalf("fake RCC got %d requests, want the one close", len(calls))
+	}
+
+	if calls[0].action != "http://roblox.com/CloseJob" {
+		t.Errorf("SOAPAction = %q, want CloseJob", calls[0].action)
+	}
+
+	if !strings.Contains(calls[0].body, "<ns1:jobID>h1</ns1:jobID>") {
+		t.Errorf("close body does not carry the job id:\n%s", calls[0].body)
+	}
+
+	if strings.Contains(calls[0].body, "CloseJobEx") {
+		t.Errorf("close body still names CloseJobEx:\n%s", calls[0].body)
+	}
+
+	if p.getJob("h1") != nil {
+		t.Errorf("close left the job in the pool")
+	}
+
+	// CloseJob's idleShutdown closes the now-empty host instance
+	if inst.alive {
+		t.Errorf("close did not shut the now-empty host instance down")
+	}
+}
+
+func TestCloseJobFaultStillFreesSlot(t *testing.T) {
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		w.Write([]byte("<SOAP-ENV:Fault/>"))
+	})
+
+	inst.kind = "host"
+
+	j := &job{id: "h1", kind: "host", instance: inst, stopRenew: make(chan struct{})}
+	p.jobs[j.id] = j
+	inst.jobs[j.id] = j
+
+	p.CloseJob("h1")
+
+	if p.getJob("h1") != nil {
+		t.Errorf("a faulted close left the job in the pool")
+	}
+
+	if _, ok := inst.jobs["h1"]; ok {
+		t.Errorf("a faulted close left the job on its instance")
+	}
+}
+
+func TestRenewLoopRenewsUntilStopped(t *testing.T) {
+	var renewals atomic.Int32
+
+	var mu sync.Mutex
+
+	var lastBody string
+
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/RenewLease" {
+			renewals.Add(1)
+
+			mu.Lock()
+			lastBody = call.body
+			mu.Unlock()
+		}
+
+		w.Write([]byte("ok"))
+	})
+
+	inst.kind = "host"
+	p.renewSeconds = 1
+
+	j := &job{id: "h1", kind: "host", instance: inst, stopRenew: make(chan struct{})}
+	inst.jobs[j.id] = j
+
+	go p.renewLoop(j)
+
+	waitFor(t, "a lease renewal", func() bool {
+		return renewals.Load() >= 1
+	})
+
+	j.stopRenewing()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if !strings.Contains(lastBody, "<ns1:jobID>h1</ns1:jobID>") || !strings.Contains(lastBody, "<ns1:renewSeconds>1</ns1:renewSeconds>") {
+		t.Errorf("renewal body = %q, want the job id and renewal seconds filled in", lastBody)
+	}
+}
+
+func TestRenewLoopStopsOnFault(t *testing.T) {
+	var renewals atomic.Int32
+
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		renewals.Add(1)
+
+		w.Write([]byte("<SOAP-ENV:Fault/>"))
+	})
+
+	inst.kind = "host"
+	p.renewSeconds = 1
+
+	j := &job{id: "h1", kind: "host", instance: inst, stopRenew: make(chan struct{})}
+	inst.jobs[j.id] = j
+
+	defer j.stopRenewing()
+
+	go p.renewLoop(j)
+
+	waitFor(t, "the first renewal", func() bool {
+		return renewals.Load() == 1
+	})
+
+	// the loop returned on the fault, so the next tick sends nothing more
+	time.Sleep(650 * time.Millisecond)
+
+	if n := renewals.Load(); n != 1 {
+		t.Errorf("renewals after a fault = %d, want 1", n)
+	}
+}
+
+func TestSubmitHostJobRenewsLease(t *testing.T) {
+	var renewals atomic.Int32
+
+	p, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/RenewLease" {
+			renewals.Add(1)
+		}
+
+		w.Write([]byte("ok"))
+	})
+
+	p.instances[0].kind = "host"
+	p.renew = true
+	p.renewSeconds = 1
+
+	if err := p.Submit("h1", "host", "<soap/>"); err != nil {
+		t.Fatal(err)
+	}
+
+	defer p.CloseJob("h1")
+
+	waitFor(t, "a lease renewal for the submitted job", func() bool {
+		return renewals.Load() >= 1
+	})
 }
 
 func (r *testReadCloser) Close() error {
