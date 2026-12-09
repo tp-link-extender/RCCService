@@ -10,6 +10,12 @@ import (
 	c "github.com/TwiN/go-color"
 )
 
+// stdLogWriter forwards whole lines written to the standard library logger through Log, buffering partial writes until a line is complete
+type stdLogWriter struct {
+	buf []byte
+	emit func(string)
+}
+
 // logTimeFormat is the timestamp layout every Orbiter log line uses, matching the MercuryCore services: 2026-12-08 22:09:11
 const logTimeFormat = "2006-01-02 15:04:05"
 
@@ -19,14 +25,26 @@ func init() {
 	log.SetOutput(newStdLogWriter())
 }
 
-// stdLogWriter forwards whole lines written to the standard library logger through Log, buffering partial writes until a line is complete
-type stdLogWriter struct {
-	buf []byte
-	emit func(string)
+// Hey, Go date formatting isn't so bad
+func Log(txt string) {
+	fmt.Println(time.Now().Format(logTimeFormat), txt)
+}
+
+// so that I don't have to write this every time
+func Fatal(err error, txt string) {
+	if err == nil {
+		return
+	}
+
+	fmt.Println(err)
+	Log(c.InRed(txt))
+	os.Exit(1)
 }
 
 func newStdLogWriter() *stdLogWriter {
-	return &stdLogWriter{emit: Log}
+	return &stdLogWriter{
+		emit: Log,
+	}
 }
 
 func (w *stdLogWriter) Write(p []byte) (int, error) {
@@ -46,20 +64,4 @@ func (w *stdLogWriter) Write(p []byte) (int, error) {
 	}
 
 	return len(p), nil
-}
-
-// Hey, Go date formatting isn't so bad
-func Log(txt string) {
-	fmt.Println(time.Now().Format(logTimeFormat), txt)
-}
-
-// so that I don't have to write this every time
-func Fatal(err error, txt string) {
-	if err == nil {
-		return
-	}
-
-	fmt.Println(err)
-	Log(c.InRed(txt))
-	os.Exit(1)
 }

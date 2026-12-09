@@ -7,9 +7,7 @@ import (
 )
 
 func TestLogTimeFormat(t *testing.T) {
-	got := time.Date(2026, 12, 8, 22, 9, 11, 0, time.UTC).Format(logTimeFormat)
-
-	if got != "2026-12-08 22:09:11" {
+	if got := time.Date(2026, 12, 8, 22, 9, 11, 0, time.UTC).Format(logTimeFormat); got != "2026-12-08 22:09:11" {
 		t.Errorf("log timestamp = %q, want MercuryCore's 2026-12-08 22:09:11", got)
 	}
 }
@@ -17,9 +15,11 @@ func TestLogTimeFormat(t *testing.T) {
 func TestStdLogWriterForwardsWholeLines(t *testing.T) {
 	var lines []string
 
-	w := &stdLogWriter{emit: func(s string) {
-		lines = append(lines, s)
-	}}
+	w := &stdLogWriter{
+		emit: func(s string) {
+			lines = append(lines, s)
+		},
+	}
 
 	if _, err := w.Write([]byte("first line\npart")); err != nil {
 		t.Fatal(err)
