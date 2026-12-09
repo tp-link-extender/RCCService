@@ -140,10 +140,17 @@ func findRCCExe() (string, error) {
 			continue
 		}
 
+		// name every missing or invalid DLL at once, so a folder stripped of several files is restored in one pass rather than one refusal per file
+		var problems []string
+
 		for _, dll := range rccDLLs {
 			if err := checkDLL(filepath.Join(filepath.Dir(path), dll)); err != nil {
-				return "", fmt.Errorf("RCCService at %s needs %s beside it: %w", path, dll, err)
+				problems = append(problems, fmt.Sprintf("%s (%v)", dll, err))
 			}
+		}
+
+		if len(problems) > 0 {
+			return "", fmt.Errorf("RCCService at %s needs these DLLs beside it: %s", path, strings.Join(problems, ", "))
 		}
 
 		if runtime.GOOS == "windows" {
