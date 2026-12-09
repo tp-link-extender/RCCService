@@ -473,6 +473,161 @@ func TestStartRunningGameserverIsAccepted(t *testing.T) {
 	}
 }
 
+func TestApplyStatusDrivesState(t *testing.T) {
+	o := testOrbiter(t)
+	s := newGameserver(9, engineRCC, &udpRelay{})
+
+	if !s.lastPushTime().IsZero() {
+		t.Fatalf("a fresh gameserver already has a push time")
+	}
+
+	o.applyStatus(s, []string{"Heartbeat"})
+
+	if s.status() != Starting {
+		t.Errorf("a heartbeat moved the server to %d, want Starting", s.status())
+	}
+
+	if since := time.Since(s.lastPushTime()); since < 0 || since > 2*time.Second {
+		t.Errorf("a heartbeat did not record the push time (since = %v)", since)
+	}
+
+	o.applyStatus(s, []string{"Ready"})
+
+	if s.status() != Running {
+		t.Errorf("Ready left the server at %d, want Running", s.status())
+	}
+
+	o.applyStatus(s, []string{"Ready"})
+
+	if s.status() != Running {
+		t.Errorf("a second Ready moved the server to %d, want Running", s.status())
+	}
+
+	o.applyStatus(s, []string{"PlayerAdded", "123"})
+
+	if s.status() != Running {
+		t.Errorf("a player joining moved the server to %d, want Running", s.status())
+	}
+}
+
+func TestApplyStatusClosedAndUnoccupiedStop(t *testing.T) {
+	o := testOrbiter(t)
+
+	for _, status := range []string{"Closed", "Unoccupied"} {
+		s := newGameserver(10, engineRCC, &udpRelay{})
+		o.applyStatus(s, []string{status})
+
+		if s.status() != Closed {
+			t.Errorf("%s left the server at %d, want Closed", status, s.status())
+		}
+
+		select {
+		case <-s.done:
+		default:
+			t.Errorf("%s closed the state but did not stop the server", status)
+		}
+	}
+}
+
+func TestReserveStartClaimsOnce(t *testing.T) {
+	o := testOrbiter(t)
+
+	if !o.reserveStart(5) {
+		t.Fatalf("first reserveStart(5) = false, want the claim")
+	}
+
+	if o.reserveStart(5) {
+		t.Errorf("second reserveStart(5) = true while the first start is in flight")
+	}
+
+	o.abandonStart(5)
+
+	if !o.reserveStart(5) {
+		t.Errorf("reserveStart after abandonStart = false, want the claim again")
+	}
+
+	o.abandonStart(5)
+
+	running := newGameserver(6, engineRCC, &udpRelay{})
+	running.setStatus(Running)
+	o.registerServer(6, running)
+
+	if o.reserveStart(6) {
+		t.Errorf("reserveStart claimed a place that is already running")
+	}
+
+	closed := newGameserver(7, engineRCC, &udpRelay{})
+	closed.stop()
+	o.registerServer(7, closed)
+
+	if !o.reserveStart(7) {
+		t.Errorf("reserveStart refused a place whose last server has closed")
+	}
+}
+
+func TestStreamRouteEmitsUntilRunning(t *testing.T) {
+	o := testOrbiter(t)
+	s := newGameserver(11, engineRCC, &udpRelay{})
+
+	o.registerServer(11, s)
+
+	req := httptest.NewRequest(http.MethodGet, "/11", nil)
+	rec := httptest.NewRecorder()
+
+	done := make(chan struct{})
+
+	go func() {
+		o.publicMux().ServeHTTP(rec, req)
+		close(done)
+	}()
+
+	// let the stream emit Starting, then move the server on
+	time.Sleep(50 * time.Millisecond)
+	s.setStatus(Running)
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not end once the server was running")
+	}
+
+	body := rec.Body.String()
+
+	if !strings.Contains(body, "data: 1") {
+		t.Errorf("stream body = %q, want a Starting event", body)
+	}
+
+	if !strings.Contains(body, "data: 2") || strings.Index(body, "data: 2") < strings.Index(body, "data: 1") {
+		t.Errorf("stream body = %q, want a Running event after Starting", body)
+	}
+
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("stream is missing its public CORS header")
+	}
+
+	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("Content-Type = %q, want text/event-stream", ct)
+	}
+}
+
+func TestStreamRouteOfRunningServerReturnsAtOnce(t *testing.T) {
+	o := testOrbiter(t)
+	s := newGameserver(12, engineRCC, &udpRelay{})
+
+	s.setStatus(Running)
+	o.registerServer(12, s)
+
+	rec := serve(o.publicMux(), http.MethodGet, "/12", "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /12 = %d, want 200", rec.Code)
+	}
+
+	if body := rec.Body.String(); !strings.Contains(body, "data: 2") || strings.Contains(body, "data: 1") {
+		t.Errorf("stream of a running server = %q, want only its Running event", body)
+	}
+}
+
 func TestUnauthorizedBodyIsJSON(t *testing.T) {
 	rec := serve(testOrbiter(t).privateMux(), "GET", "/gameservers", "")
 
