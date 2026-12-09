@@ -82,11 +82,6 @@ var (
 	rccDLLs = []string{"fmod.dll", "VMProtectSDK32.dll", "msvcp110.dll", "msvcr110.dll", "OPENGL32.dll"}
 )
 
-// Logr writes a line that the next Log overwrites, for progress that updates in place
-func Logr(txt string) {
-	fmt.Print("\r", time.Now().Format("2006/01/02, 15:04:05  "), txt)
-}
-
 // checkDLL reports whether path is a DLL at all: present, and carrying the MZ header every Windows DLL starts with. A placeholder or truncated restore fails the header check instead of killing RCC at load time.
 func checkDLL(path string) error {
 	f, err := os.Open(path)
@@ -772,7 +767,7 @@ func (p *pool) start() error {
 		return fmt.Errorf("spawn initial RCCService instance: %w", err)
 	}
 
-	Logr(c.InPurple("Waiting for RCCService to start..."))
+	Log(c.InPurple("Waiting for RCCService to start..."))
 
 	if err := waitForRCC(instance.port); err != nil {
 		return err
