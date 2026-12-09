@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -79,6 +81,53 @@ func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 
 	if !strings.Contains(script, `Visit:SetPing("https://www.mercs.dev/game/serverpresence?ticket=abc123", 30)`) {
 		t.Errorf("presence ping was not carried over")
+	}
+}
+
+func TestComposeHostScriptFetchesAndFills(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/game/42/serve" {
+			http.NotFound(w, r)
+
+			return
+		}
+
+		w.Write([]byte(serveLoadscript))
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+
+	script, err := o.composeHostScript(42)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(script, `game:Load("http://www.mercs.dev/asset/?id=42")`) {
+		t.Errorf("composed script does not load the serve script's map")
+	}
+
+	for _, p := range hostPlaceholders {
+		if strings.Contains(script, p) {
+			t.Errorf("%s was left in the composed host script", p)
+		}
+	}
+}
+
+func TestComposeHostScriptFailsWhenTheSiteDoes(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+
+	if _, err := o.composeHostScript(42); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
+		t.Errorf("composeHostScript error = %v, want a fetch serve script error", err)
 	}
 }
 
