@@ -161,6 +161,14 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 	}
 }
 
+func TestReadPingBodyRejectsCorruptGzip(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader([]byte{0x1f, 0x8b, 'x'}))
+
+	if _, err := readPingBody(httptest.NewRecorder(), req); !errors.Is(err, errBadCallback) {
+		t.Errorf("corrupt gzipped ping error = %v, want a bad callback error", err)
+	}
+}
+
 // a gzip bomb: a few kilobytes that expand past the limit
 func TestReadPingBodyStopsGzipBombs(t *testing.T) {
 	var zipped bytes.Buffer
@@ -192,167 +200,6 @@ func TestRenderSOAPDoesNotRescanScript(t *testing.T) {
 		if n := strings.Count(soap, p); n != 1 {
 			t.Errorf("render SOAP holds %d copies of %s, want the script's one only", n, p)
 		}
-	}
-}
-
-// serveBody sends a request with a body through a handler and returns the recorder
-func serveBody(h http.Handler, method, path, bearer, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	return rec
-}
-
-func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
-	var mu sync.Mutex
-
-	var calls []soapCall
-
-	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		mu.Lock()
-		calls = append(calls, call)
-		mu.Unlock()
-
-		w.Write([]byte("ok"))
-	})
-
-	o := testOrbiter(t)
-	o.pool = pool
-
-	rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("hi")`)
-
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	if len(calls) != 1 {
-		t.Fatalf("fake RCC got %d requests, want the one render submit", len(calls))
-	}
-
-	if !strings.Contains(calls[0].body, "<ns1:id>job1</ns1:id>") {
-		t.Errorf("render SOAP does not carry the job id:\n%s", calls[0].body)
-	}
-
-	if !strings.Contains(calls[0].body, xmlText.Replace(`print("hi")`)) {
-		t.Errorf("render SOAP does not carry the script:\n%s", calls[0].body)
-	}
-
-	if pool.getJob("job1") == nil {
-		t.Errorf("the render job was not registered with the pool")
-	}
-}
-
-func TestRenderStartRouteRejectsBadIDAndOversizedScript(t *testing.T) {
-	var calls atomic.Int32
-
-	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		calls.Add(1)
-
-		w.Write([]byte("ok"))
-	})
-
-	o := testOrbiter(t)
-	o.pool = pool
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/bad.id", testKey, "print(1)"); rec.Code != http.StatusBadRequest {
-		t.Errorf("POST with a dotted id = %d, want 400", rec.Code)
-	}
-
-	big := strings.Repeat("x", maxScriptBytes+1)
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, big); rec.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("POST with an oversized script = %d, want 413", rec.Code)
-	}
-
-	if n := calls.Load(); n != 0 {
-		t.Errorf("rejected renders still reached RCC %d times", n)
-	}
-}
-
-func TestRenderPingRouteReportsToSiteAndFreesSlot(t *testing.T) {
-	var mu sync.Mutex
-
-	var (
-		gotPath, gotAuth string
-		gotBody []byte
-		siteCalls atomic.Int32
-	)
-
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siteCalls.Add(1)
-
-		body, _ := io.ReadAll(r.Body)
-
-		mu.Lock()
-		gotPath, gotAuth, gotBody = r.URL.Path, r.Header.Get("Authorization"), body
-		mu.Unlock()
-	}))
-
-	defer site.Close()
-
-	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		w.Write([]byte("ok"))
-	})
-
-	o := testOrbiter(t)
-	o.pool = pool
-	o.cfg.SiteURL = site.URL
-
-	j := &job{id: "job1", kind: "render", instance: inst, stopRenew: make(chan struct{})}
-	pool.jobs[j.id] = j
-	inst.jobs[j.id] = j
-
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1", "", "Rendering"); rec.Code != http.StatusOK {
-		t.Fatalf("POST /ping/job1 = %d, want 200; body: %s", rec.Code, rec.Body.String())
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	if gotPath != "/api/render/update/job1" {
-		t.Errorf("site path = %q, want the render update route", gotPath)
-	}
-
-	if gotAuth != "Bearer "+testKey {
-		t.Errorf("site Authorization = %q, want the orbiter key", gotAuth)
-	}
-
-	if string(gotBody) != "Rendering\n" {
-		t.Errorf("site body = %q, want the Rendering update", gotBody)
-	}
-
-	if pool.getJob("job1") != nil {
-		t.Errorf("the ping did not free the render slot")
-	}
-
-	// a bad callback is refused before the Site is told
-	j2 := &job{id: "job2", kind: "render", instance: inst, stopRenew: make(chan struct{})}
-	pool.jobs[j2.id] = j2
-	inst.jobs[j2.id] = j2
-
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2", "", "Exploded"); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad callback ping = %d, want 400", rec.Code)
-	}
-
-	if n := siteCalls.Load(); n != 1 {
-		t.Errorf("site calls after a bad callback = %d, want the one good report", n)
-	}
-}
-
-func TestReadPingBodyRejectsCorruptGzip(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader([]byte{0x1f, 0x8b, 'x'}))
-
-	if _, err := readPingBody(httptest.NewRecorder(), req); !errors.Is(err, errBadCallback) {
-		t.Errorf("corrupt gzipped ping error = %v, want a bad callback error", err)
 	}
 }
 
@@ -471,5 +318,167 @@ func TestBuildRenderUpdateCompletedWithoutHead(t *testing.T) {
 
 	if headLen := binary.BigEndian.Uint32(got[len("Completed\n")+4:]); headLen != 0 {
 		t.Errorf("head length = %d, want 0 when the callback has no head", headLen)
+	}
+}
+
+// serveBody sends a request with a body through a handler and returns the recorder
+func serveBody(h http.Handler, method, path, bearer, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func TestRenderPingRouteReportsToSiteAndFreesSlot(t *testing.T) {
+	var (
+		mu sync.Mutex
+		gotPath, gotAuth string
+		gotBody []byte
+		siteCalls atomic.Int32
+	)
+
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siteCalls.Add(1)
+
+		body, _ := io.ReadAll(r.Body)
+
+		mu.Lock()
+
+		gotPath, gotAuth, gotBody = r.URL.Path, r.Header.Get("Authorization"), body
+
+		mu.Unlock()
+	}))
+
+	defer site.Close()
+
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		w.Write([]byte("ok"))
+	})
+	o := testOrbiter(t)
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+	j := &job{
+		id: "job1",
+		kind: "render",
+		instance: inst,
+		stopRenew: make(chan struct{}),
+	}
+	pool.jobs[j.id] = j
+	inst.jobs[j.id] = j
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1", "", "Rendering"); rec.Code != http.StatusOK {
+		t.Fatalf("POST /ping/job1 = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+
+	defer mu.Unlock()
+
+	if gotPath != "/api/render/update/job1" {
+		t.Errorf("site path = %q, want the render update route", gotPath)
+	}
+
+	if gotAuth != "Bearer "+testKey {
+		t.Errorf("site Authorization = %q, want the orbiter key", gotAuth)
+	}
+
+	if string(gotBody) != "Rendering\n" {
+		t.Errorf("site body = %q, want the Rendering update", gotBody)
+	}
+
+	if pool.getJob("job1") != nil {
+		t.Errorf("the ping did not free the render slot")
+	}
+
+	// a bad callback is refused before the Site is told
+	j2 := &job{
+		id: "job2",
+		kind: "render",
+		instance: inst,
+		stopRenew: make(chan struct{}),
+	}
+	pool.jobs[j2.id] = j2
+	inst.jobs[j2.id] = j2
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2", "", "Exploded"); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad callback ping = %d, want 400", rec.Code)
+	}
+
+	if n := siteCalls.Load(); n != 1 {
+		t.Errorf("site calls after a bad callback = %d, want the one good report", n)
+	}
+}
+
+func TestRenderStartRouteRejectsBadIDAndOversizedScript(t *testing.T) {
+	var calls atomic.Int32
+
+	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		calls.Add(1)
+		w.Write([]byte("ok"))
+	})
+	o := testOrbiter(t)
+	o.pool = pool
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/bad.id", testKey, "print(1)"); rec.Code != http.StatusBadRequest {
+		t.Errorf("POST with a dotted id = %d, want 400", rec.Code)
+	}
+
+	big := strings.Repeat("x", maxScriptBytes+1)
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, big); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("POST with an oversized script = %d, want 413", rec.Code)
+	}
+
+	if n := calls.Load(); n != 0 {
+		t.Errorf("rejected renders still reached RCC %d times", n)
+	}
+}
+
+func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
+	var (
+		mu sync.Mutex
+		calls []soapCall
+	)
+
+	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		mu.Lock()
+
+		calls = append(calls, call)
+
+		mu.Unlock()
+		w.Write([]byte("ok"))
+	})
+	o := testOrbiter(t)
+	o.pool = pool
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("hi")`); rec.Code != http.StatusAccepted {
+		t.Fatalf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+
+	defer mu.Unlock()
+
+	if len(calls) != 1 {
+		t.Fatalf("fake RCC got %d requests, want the one render submit", len(calls))
+	}
+
+	if !strings.Contains(calls[0].body, "<ns1:id>job1</ns1:id>") {
+		t.Errorf("render SOAP does not carry the job id:\n%s", calls[0].body)
+	}
+
+	if !strings.Contains(calls[0].body, xmlText.Replace(`print("hi")`)) {
+		t.Errorf("render SOAP does not carry the script:\n%s", calls[0].body)
+	}
+
+	if pool.getJob("job1") == nil {
+		t.Errorf("the render job was not registered with the pool")
 	}
 }

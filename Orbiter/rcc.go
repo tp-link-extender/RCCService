@@ -71,6 +71,9 @@ const (
 	renewAt = 2
 )
 
+// errSOAPFault marks an RCC response carrying a SOAP fault, which this RCC build returns for malformed requests instead of proper HTTP errors
+var errSOAPFault = errors.New("RCCService returned a SOAP fault")
+
 // Logr writes a line that the next Log overwrites, for progress that updates in place
 func Logr(txt string) {
 	fmt.Print("\r", time.Now().Format("2006/01/02, 15:04:05  "), txt)
@@ -324,8 +327,12 @@ func (i *rccInstance) trackPid() {
 	}
 }
 
-// errSOAPFault marks an RCC response carrying a SOAP fault, which this RCC build returns for malformed requests instead of proper HTTP errors
-var errSOAPFault = errors.New("RCCService returned a SOAP fault")
+// readAndCloseBody reads an HTTP response body and closes it
+func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
+	defer body.Close()
+
+	return io.ReadAll(body)
+}
 
 // postSOAP sends a SOAP body to an instance and returns its response. On a fault the response is still returned, alongside an error wrapping errSOAPFault.
 func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
@@ -349,13 +356,6 @@ func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
 	}
 
 	return response, nil
-}
-
-// readAndCloseBody reads an HTTP response body and closes it
-func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
-	defer body.Close()
-
-	return io.ReadAll(body)
 }
 
 // CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
@@ -425,11 +425,9 @@ func (p *pool) renewLoop(j *job) {
 			// a fault here likely means the renew template doesn't fit this RCC build; log it instead of sending more renewals for nothing
 			if response, err := p.postSOAP(instance.port, "http://roblox.com/RenewLease", body); errors.Is(err, errSOAPFault) {
 				Log(c.InRed(fmt.Sprintf("RCCService rejected lease renewal of job %s: %s; stopping renewals", j.id, string(response))))
-
 				return
 			} else if err != nil {
 				Log(c.InYellow(fmt.Sprintf("Failed to renew lease of job %s: %s", j.id, err.Error())))
-
 				continue
 			}
 		}

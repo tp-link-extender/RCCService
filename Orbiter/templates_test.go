@@ -9,9 +9,8 @@ import (
 var placeholderPattern = regexp.MustCompile(`_[A-Z][A-Z0-9_]*`)
 
 // templatePlaceholders lists the distinct placeholders a template carries, sorted
-func templatePlaceholders(template string) []string {
+func templatePlaceholders(template string) (found []string) {
 	seen := map[string]bool{}
-	var found []string
 
 	for _, p := range placeholderPattern.FindAllString(template, -1) {
 		if !seen[p] {
@@ -22,7 +21,7 @@ func templatePlaceholders(template string) []string {
 
 	slices.Sort(found)
 
-	return found
+	return
 }
 
 // TestTemplatePlaceholders pins which placeholders each template carries, so a template and the code filling it cannot drift apart unnoticed: renaming or dropping a placeholder here, or adding one without a fill, fails this test
@@ -31,12 +30,22 @@ func TestTemplatePlaceholders(t *testing.T) {
 		template string
 		want []string
 	}{
-		"render.xml": {renderTemplate, []string{"_RENDER_SCRIPT", "_TASK_ID"}},
-		"host.xml": {hostTemplate, []string{"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"}},
-		"renew.xml": {renewTemplate, []string{"_RENEW_SECONDS", "_TASK_ID"}},
 		"close.xml": {closeTemplate, []string{"_TASK_ID"}},
+		"host.xml": {hostTemplate, []string{"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"}},
 		"hostEpilogue": {hostEpilogue, []string{"_PING_URL"}},
-		"rccHostScript": {rccHostScript, []string{"_BASE_URL", "_HOSTPING_URL", "_MAP_LOCATION", "_PLACE_ID", "_PRESENCE_PING", "_SERVER_PORT"}},
+		"rccHostScript": {
+			rccHostScript,
+			[]string{
+				"_BASE_URL",
+				"_HOSTPING_URL",
+				"_MAP_LOCATION",
+				"_PLACE_ID",
+				"_PRESENCE_PING",
+				"_SERVER_PORT",
+			},
+		},
+		"render.xml": {renderTemplate, []string{"_RENDER_SCRIPT", "_TASK_ID"}},
+		"renew.xml": {renewTemplate, []string{"_RENEW_SECONDS", "_TASK_ID"}},
 	}
 
 	for name, tc := range cases {

@@ -178,6 +178,63 @@ func testOrbiter(t *testing.T) *orbiter {
 	return newOrbiter(cfg, "version")
 }
 
+func TestApplyStatusClosedAndUnoccupiedStop(t *testing.T) {
+	o := testOrbiter(t)
+
+	for _, status := range []string{"Closed", "Unoccupied"} {
+		s := newGameserver(10, engineRCC, &udpRelay{})
+
+		o.applyStatus(s, []string{status})
+
+		if s.status() != Closed {
+			t.Errorf("%s left the server at %d, want Closed", status, s.status())
+		}
+
+		select {
+		case <-s.done:
+		default:
+			t.Errorf("%s closed the state but did not stop the server", status)
+		}
+	}
+}
+
+func TestApplyStatusDrivesState(t *testing.T) {
+	o := testOrbiter(t)
+	s := newGameserver(9, engineRCC, &udpRelay{})
+
+	if !s.lastPushTime().IsZero() {
+		t.Fatalf("a fresh gameserver already has a push time")
+	}
+
+	o.applyStatus(s, []string{"Heartbeat"})
+
+	if s.status() != Starting {
+		t.Errorf("a heartbeat moved the server to %d, want Starting", s.status())
+	}
+
+	if since := time.Since(s.lastPushTime()); since < 0 || since > 2*time.Second {
+		t.Errorf("a heartbeat did not record the push time (since = %v)", since)
+	}
+
+	o.applyStatus(s, []string{"Ready"})
+
+	if s.status() != Running {
+		t.Errorf("Ready left the server at %d, want Running", s.status())
+	}
+
+	o.applyStatus(s, []string{"Ready"})
+
+	if s.status() != Running {
+		t.Errorf("a second Ready moved the server to %d, want Running", s.status())
+	}
+
+	o.applyStatus(s, []string{"PlayerAdded", "123"})
+
+	if s.status() != Running {
+		t.Errorf("a player joining moved the server to %d, want Running", s.status())
+	}
+}
+
 func TestCloseUnknownGameserverIsNoContent(t *testing.T) {
 	if rec := serve(testOrbiter(t).privateMux(), "DELETE", "/gameserver/42", testKey); rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE unknown = %d, want 204", rec.Code)
@@ -432,6 +489,43 @@ func TestRemoveServerKeepsANewerServer(t *testing.T) {
 	}
 }
 
+func TestReserveStartClaimsOnce(t *testing.T) {
+	o := testOrbiter(t)
+	if !o.reserveStart(5) {
+		t.Fatalf("first reserveStart(5) = false, want the claim")
+	}
+
+	if o.reserveStart(5) {
+		t.Errorf("second reserveStart(5) = true while the first start is in flight")
+	}
+
+	o.abandonStart(5)
+
+	if !o.reserveStart(5) {
+		t.Errorf("reserveStart after abandonStart = false, want the claim again")
+	}
+
+	o.abandonStart(5)
+
+	running := newGameserver(6, engineRCC, &udpRelay{})
+
+	running.setStatus(Running)
+	o.registerServer(6, running)
+
+	if o.reserveStart(6) {
+		t.Errorf("reserveStart claimed a place that is already running")
+	}
+
+	closed := newGameserver(7, engineRCC, &udpRelay{})
+
+	closed.stop()
+	o.registerServer(7, closed)
+
+	if !o.reserveStart(7) {
+		t.Errorf("reserveStart refused a place whose last server has closed")
+	}
+}
+
 func TestServeScriptNeedsTheToken(t *testing.T) {
 	o := testOrbiter(t)
 
@@ -473,98 +567,6 @@ func TestStartRunningGameserverIsAccepted(t *testing.T) {
 	}
 }
 
-func TestApplyStatusDrivesState(t *testing.T) {
-	o := testOrbiter(t)
-	s := newGameserver(9, engineRCC, &udpRelay{})
-
-	if !s.lastPushTime().IsZero() {
-		t.Fatalf("a fresh gameserver already has a push time")
-	}
-
-	o.applyStatus(s, []string{"Heartbeat"})
-
-	if s.status() != Starting {
-		t.Errorf("a heartbeat moved the server to %d, want Starting", s.status())
-	}
-
-	if since := time.Since(s.lastPushTime()); since < 0 || since > 2*time.Second {
-		t.Errorf("a heartbeat did not record the push time (since = %v)", since)
-	}
-
-	o.applyStatus(s, []string{"Ready"})
-
-	if s.status() != Running {
-		t.Errorf("Ready left the server at %d, want Running", s.status())
-	}
-
-	o.applyStatus(s, []string{"Ready"})
-
-	if s.status() != Running {
-		t.Errorf("a second Ready moved the server to %d, want Running", s.status())
-	}
-
-	o.applyStatus(s, []string{"PlayerAdded", "123"})
-
-	if s.status() != Running {
-		t.Errorf("a player joining moved the server to %d, want Running", s.status())
-	}
-}
-
-func TestApplyStatusClosedAndUnoccupiedStop(t *testing.T) {
-	o := testOrbiter(t)
-
-	for _, status := range []string{"Closed", "Unoccupied"} {
-		s := newGameserver(10, engineRCC, &udpRelay{})
-		o.applyStatus(s, []string{status})
-
-		if s.status() != Closed {
-			t.Errorf("%s left the server at %d, want Closed", status, s.status())
-		}
-
-		select {
-		case <-s.done:
-		default:
-			t.Errorf("%s closed the state but did not stop the server", status)
-		}
-	}
-}
-
-func TestReserveStartClaimsOnce(t *testing.T) {
-	o := testOrbiter(t)
-
-	if !o.reserveStart(5) {
-		t.Fatalf("first reserveStart(5) = false, want the claim")
-	}
-
-	if o.reserveStart(5) {
-		t.Errorf("second reserveStart(5) = true while the first start is in flight")
-	}
-
-	o.abandonStart(5)
-
-	if !o.reserveStart(5) {
-		t.Errorf("reserveStart after abandonStart = false, want the claim again")
-	}
-
-	o.abandonStart(5)
-
-	running := newGameserver(6, engineRCC, &udpRelay{})
-	running.setStatus(Running)
-	o.registerServer(6, running)
-
-	if o.reserveStart(6) {
-		t.Errorf("reserveStart claimed a place that is already running")
-	}
-
-	closed := newGameserver(7, engineRCC, &udpRelay{})
-	closed.stop()
-	o.registerServer(7, closed)
-
-	if !o.reserveStart(7) {
-		t.Errorf("reserveStart refused a place whose last server has closed")
-	}
-}
-
 func TestStreamRouteEmitsUntilRunning(t *testing.T) {
 	o := testOrbiter(t)
 	s := newGameserver(11, engineRCC, &udpRelay{})
@@ -573,7 +575,6 @@ func TestStreamRouteEmitsUntilRunning(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/11", nil)
 	rec := httptest.NewRecorder()
-
 	done := make(chan struct{})
 
 	go func() {
@@ -592,7 +593,6 @@ func TestStreamRouteEmitsUntilRunning(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-
 	if !strings.Contains(body, "data: 1") {
 		t.Errorf("stream body = %q, want a Starting event", body)
 	}
@@ -618,7 +618,6 @@ func TestStreamRouteOfRunningServerReturnsAtOnce(t *testing.T) {
 	o.registerServer(12, s)
 
 	rec := serve(o.publicMux(), http.MethodGet, "/12", "")
-
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /12 = %d, want 200", rec.Code)
 	}
