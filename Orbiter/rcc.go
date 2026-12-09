@@ -324,6 +324,33 @@ func (i *rccInstance) trackPid() {
 	}
 }
 
+// errSOAPFault marks an RCC response carrying a SOAP fault, which this RCC build returns for malformed requests instead of proper HTTP errors
+var errSOAPFault = errors.New("RCCService returned a SOAP fault")
+
+// postSOAP sends a SOAP body to an instance and returns its response. On a fault the response is still returned, alongside an error wrapping errSOAPFault.
+func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
+	req, err := newSOAPRequest(port, action, body)
+	if err != nil {
+		return nil, err
+	}
+
+	res, err := p.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("send request to RCCService: %w", err)
+	}
+
+	response, err := readAndCloseBody(res.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read RCCService response: %w", err)
+	}
+
+	if strings.Contains(string(response), "SOAP-ENV:Fault") {
+		return response, fmt.Errorf("%w: %s", errSOAPFault, response)
+	}
+
+	return response, nil
+}
+
 // readAndCloseBody reads an HTTP response body and closes it
 func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
 	defer body.Close()
@@ -348,18 +375,11 @@ func (p *pool) CloseJob(id string) {
 
 			body := strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id))
 
-			if req, err := newSOAPRequest(instance.port, "http://roblox.com/"+method, body); err != nil {
-				Log(c.InRed(fmt.Sprintf("Failed to create close request for job %s: %s", id, err.Error())))
-			} else {
-				if res, err := p.client.Do(req); err != nil {
-					Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
-				} else {
-					if response, err := readAndCloseBody(res.Body); err != nil {
-						Log(c.InRed(fmt.Sprintf("Failed to read close response for job %s: %s", id, err.Error())))
-					} else if strings.Contains(string(response), "SOAP-ENV:Fault") {
-						Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
-					}
-				}
+			// the job's slot is freed below whether the close lands or not
+			if response, err := p.postSOAP(instance.port, "http://roblox.com/"+method, body); errors.Is(err, errSOAPFault) {
+				Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
+			} else if err != nil {
+				Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
 			}
 
 			instance.mu.Lock()
@@ -402,27 +422,15 @@ func (p *pool) renewLoop(j *job) {
 
 			body := strings.NewReplacer("_TASK_ID", xmlText.Replace(j.id), "_RENEW_SECONDS", strconv.Itoa(p.renewSeconds)).Replace(renewTemplate)
 
-			req, err := newSOAPRequest(instance.port, "http://roblox.com/RenewLease", body)
-			if err != nil {
-				Log(c.InYellow(fmt.Sprintf("Failed to create lease renewal request for job %s: %s", j.id, err.Error())))
-				continue
-			}
-
-			res, err := p.client.Do(req)
-			if err != nil {
-				Log(c.InYellow(fmt.Sprintf("Failed to renew lease of job %s: %s", j.id, err.Error())))
-				continue
-			}
-
-			response, err := readAndCloseBody(res.Body)
-			if err != nil {
-				continue
-			}
-
 			// a fault here likely means the renew template doesn't fit this RCC build; log it instead of sending more renewals for nothing
-			if strings.Contains(string(response), "SOAP-ENV:Fault") {
+			if response, err := p.postSOAP(instance.port, "http://roblox.com/RenewLease", body); errors.Is(err, errSOAPFault) {
 				Log(c.InRed(fmt.Sprintf("RCCService rejected lease renewal of job %s: %s; stopping renewals", j.id, string(response))))
+
 				return
+			} else if err != nil {
+				Log(c.InYellow(fmt.Sprintf("Failed to renew lease of job %s: %s", j.id, err.Error())))
+
+				continue
 			}
 		}
 	}
@@ -663,24 +671,10 @@ func (p *pool) Submit(id, kind, soap string) error {
 		instance.mu.Unlock()
 	}
 
-	req, err := newSOAPRequest(instance.port, "http://roblox.com/OpenJobEx", soap)
+	// on a fault the job doesn't count as active, so fail undoes the submit
+	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
 	if err != nil {
 		return fail(err)
-	}
-
-	res, err := p.client.Do(req)
-	if err != nil {
-		return fail(fmt.Errorf("send request to RCCService: %w", err))
-	}
-
-	response, err := readAndCloseBody(res.Body)
-	if err != nil {
-		return fail(fmt.Errorf("read RCCService response: %w", err))
-	}
-
-	// RCC returns SOAP faults for malformed requests instead of proper HTTP errors; don't count these jobs as active
-	if strings.Contains(string(response), "SOAP-ENV:Fault") {
-		return fail(fmt.Errorf("RCCService returned a SOAP fault: %s", string(response)))
 	}
 
 	Log(c.InBlue(fmt.Sprintf("[submit] %s (%s) on instance port %d - RCC replied: %s", id, kind, instance.port, strings.TrimSpace(string(response)))))
