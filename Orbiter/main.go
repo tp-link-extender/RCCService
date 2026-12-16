@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	c "github.com/TwiN/go-color"
 	"github.com/caddyserver/certmagic"
@@ -22,11 +23,22 @@ func certLogger(w io.Writer) *zap.Logger {
 	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
 }
 
+// newHTTPServer wraps a handler with a header deadline, so a client that never finishes its headers can't hold a connection open forever. There's no write deadline, as the status streams stay open for as long as a server is starting
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler: h,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+}
+
 // servePublic serves the browsers' status streams. In dev it's plain HTTP on :64992; in production it's gs.{DOMAIN} on 443, with certificates from certmagic
 func servePublic(o *orbiter, cfg config) {
 	if cfg.Dev {
 		Log(c.InCyan("~ Public status server is up on " + publicAddr + " ~"))
-		Fatal(http.ListenAndServe(publicAddr, o.publicMux()), "Failed to start public status server.")
+		srv := newHTTPServer(o.publicMux())
+		srv.Addr = publicAddr
+
+		Fatal(srv.ListenAndServe(), "Failed to start public status server.")
 
 		return
 	}
@@ -69,9 +81,9 @@ func main() {
 
 	go servePublic(o, cfg)
 	go func() {
-		Fatal(http.Serve(loopback, o.loopbackMux()), "The loopback listener stopped.")
+		Fatal(newHTTPServer(o.loopbackMux()).Serve(loopback), "The loopback listener stopped.")
 	}()
 
 	Log(c.InGreen("~ Orbiter is up: Site on " + privateAddr + ", RCC and Studio on " + loopbackAddr + " ~"))
-	Fatal(http.Serve(private, o.privateMux()), "The Site listener stopped.")
+	Fatal(newHTTPServer(o.privateMux()).Serve(private), "The Site listener stopped.")
 }
