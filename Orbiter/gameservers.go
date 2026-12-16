@@ -56,6 +56,9 @@ const (
 
 	// a hosted RCC server is only stopped once the engine has been silent this long. Its heartbeat arrives about every 30 seconds
 	rccGracePeriod = 90 * time.Second
+
+	// how many statuses are held for a place that's still starting
+	maxPendingStatuses = 16
 )
 
 const (
@@ -193,6 +196,7 @@ func (o *orbiter) abandonStart(id int) {
 	defer o.gsMu.Unlock()
 
 	delete(o.starting, id)
+	delete(o.pending, id)
 }
 
 // applyStatus acts on a status pushed by a hosted gameserver. The first line of data is the status
@@ -231,7 +235,7 @@ func (o *orbiter) applyStatus(s *gameserver, data []string) {
 	}
 }
 
-// deferOrGet returns the registered server for id, or else stores the status to apply once one is registered (nil)
+// deferOrGet returns the registered server for id, or else stores the status to apply once one is registered (nil). Only a place whose start is in progress can have statuses held for it, and only a few of them, so pings for other ids can't grow the map without bound
 func (o *orbiter) deferOrGet(id int, data []string) *gameserver {
 	o.gsMu.Lock()
 
@@ -239,6 +243,10 @@ func (o *orbiter) deferOrGet(id int, data []string) *gameserver {
 
 	if s := o.servers[id]; s != nil {
 		return s
+	}
+
+	if _, starting := o.starting[id]; !starting || len(o.pending[id]) >= maxPendingStatuses {
+		return nil
 	}
 
 	o.pending[id] = append(o.pending[id], data)

@@ -244,6 +244,12 @@ func TestCloseUnknownGameserverIsNoContent(t *testing.T) {
 func TestDeferredStatusIsAppliedOnRegister(t *testing.T) {
 	o := testOrbiter(t)
 
+	if o.deferOrGet(13, []string{"Ready"}); len(o.pending[13]) != 0 {
+		t.Errorf("a status was held for a place that isn't starting")
+	}
+
+	o.reserveStart(12)
+
 	if got := o.deferOrGet(12, []string{"Ready"}); got != nil {
 		t.Fatalf("deferOrGet found a server that isn't there")
 	}
@@ -324,6 +330,8 @@ func TestGameserverIDMustBePositive(t *testing.T) {
 
 func TestHostPingDefersWhenNoServerYet(t *testing.T) {
 	o := testOrbiter(t)
+	o.reserveStart(31)
+
 	req := httptest.NewRequest("POST", "/hostping/31", strings.NewReader("Loaded\n"))
 	rec := httptest.NewRecorder()
 
