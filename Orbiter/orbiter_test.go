@@ -17,7 +17,7 @@ func TestHostJobSOAPDoesNotRescanScript(t *testing.T) {
 			expiration: "300",
 		},
 	}
-	soap := o.hostJobSOAP(42, "print(_TASK_ID, _EXPIRATION, _HOST_SCRIPT)")
+	soap := o.hostJobSOAP(42, "tok", "print(_TASK_ID, _EXPIRATION, _HOST_SCRIPT)")
 
 	if !strings.Contains(soap, "<ns1:id>42</ns1:id>") {
 		t.Errorf("host SOAP does not carry the job id:\n%s", soap)
@@ -38,7 +38,7 @@ func TestHostJobSOAPDoesNotRescanScript(t *testing.T) {
 		t.Errorf("host SOAP still holds the epilogue's _PING_URL:\n%s", soap)
 	}
 
-	if !strings.Contains(soap, "http://127.0.0.1:64990/hostping/42") {
+	if !strings.Contains(soap, "http://127.0.0.1:64990/hostping/42/tok") {
 		t.Errorf("host SOAP does not carry the hostping URL:\n%s", soap)
 	}
 }
@@ -332,7 +332,8 @@ func TestHostPingDefersWhenNoServerYet(t *testing.T) {
 	o := testOrbiter(t)
 	o.reserveStart(31)
 
-	req := httptest.NewRequest("POST", "/hostping/31", strings.NewReader("Loaded\n"))
+	token, _ := o.issuePingToken(hostPingKey(31))
+	req := httptest.NewRequest("POST", "/hostping/31/"+token, strings.NewReader("Loaded\n"))
 	rec := httptest.NewRecorder()
 
 	// through the mux, so the place id is in the path. The server isn't registered, so the status is held for it
@@ -348,7 +349,9 @@ func TestHostPingDefersWhenNoServerYet(t *testing.T) {
 }
 
 func TestHostPingRejectsUnknownStatus(t *testing.T) {
-	rec := serve(testOrbiter(t).loopbackMux(), "POST", "/hostping/5", "")
+	o := testOrbiter(t)
+	token, _ := o.issuePingToken(hostPingKey(5))
+	rec := serve(o.loopbackMux(), "POST", "/hostping/5/"+token, "")
 
 	// an empty body is an empty status, which is unknown
 	if rec.Code != http.StatusBadRequest {
@@ -645,5 +648,41 @@ func TestUnauthorizedBodyIsJSON(t *testing.T) {
 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("content type = %q", ct)
+	}
+}
+
+func TestPingsNeedTheJobsCurrentToken(t *testing.T) {
+	o := testOrbiter(t)
+	o.reserveStart(7)
+
+	old, _ := o.issuePingToken(hostPingKey(7))
+	current, _ := o.issuePingToken(hostPingKey(7))
+	other, _ := o.issuePingToken(hostPingKey(8))
+
+	for _, path := range []string{"/hostping/7", "/hostping/7/", "/hostping/7/" + old, "/hostping/7/" + other, "/ping/r1/" + current} {
+		if rec := serveBody(o.loopbackMux(), http.MethodPost, path, "", "Loaded"); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s = %d, want it refused", path, rec.Code)
+		}
+	}
+
+	if len(o.pending[7]) != 0 {
+		t.Errorf("a refused ping still held a status: %v", o.pending[7])
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/hostping/7/"+current, "", "Loaded"); rec.Code != http.StatusOK {
+		t.Errorf("ping with the current token = %d, want 200", rec.Code)
+	}
+}
+
+func TestRenderPingTokenIsAddedAndRequired(t *testing.T) {
+	script := `Render("http://127.0.0.1:64990/ping/12")`
+
+	if _, ok := withRenderPingToken(script, "1", "tok"); ok {
+		t.Errorf("render 1 matched render 12's callback URL")
+	}
+
+	got, ok := withRenderPingToken(script, "12", "tok")
+	if !ok || got != `Render("http://127.0.0.1:64990/ping/12/tok")` {
+		t.Errorf("withRenderPingToken = %q, %v", got, ok)
 	}
 }

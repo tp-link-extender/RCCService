@@ -31,6 +31,10 @@ type orbiter struct {
 	// serve scripts for Studio, keyed by place id, handed out with a token
 	serveMu sync.RWMutex
 	serves map[int]serveScript
+
+	// loopback callback tokens, keyed by hostPingKey or renderPingKey (see pingtoken.go)
+	pingMu sync.Mutex
+	pingTokens map[string]string
 }
 
 const (
@@ -92,6 +96,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 		pending: make(map[int][][]string),
 		added: make(chan struct{}),
 		serves: make(map[int]serveScript),
+		pingTokens: make(map[string]string),
 	}
 }
 
@@ -99,8 +104,8 @@ func newOrbiter(cfg config, version string) *orbiter {
 func (o *orbiter) loopbackMux() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /ping/{id}", o.renderPingRoute)
-	mux.HandleFunc("POST /hostping/{id}", o.hostPingRoute)
+	mux.HandleFunc("POST /ping/{id}/{token}", o.renderPingRoute)
+	mux.HandleFunc("POST /hostping/{id}/{token}", o.hostPingRoute)
 	mux.HandleFunc("GET /serve/{id}", o.serveRoute)
 
 	return mux

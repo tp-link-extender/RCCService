@@ -213,7 +213,7 @@ func readPingBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 // renderPingRoute takes RCC's render callback on the loopback listener and passes it to the Site
 func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 	id, ok := renderID(w, r)
-	if !ok {
+	if !ok || !o.requirePingToken(w, r, renderPingKey(id)) {
 		return
 	}
 
@@ -243,9 +243,10 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// a render keeps its slot while it's still in progress
+	// a render keeps its slot and its token while it's still in progress
 	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
 		o.pool.freeRenderSlot(id)
+		o.dropPingToken(renderPingKey(id), r.PathValue("token"))
 	}
 
 	if err := o.postRenderUpdate(id, payload); err != nil {
@@ -257,6 +258,22 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 
 	Log(c.InGreen("Render " + id + " reported to the Site"))
 	w.WriteHeader(http.StatusOK)
+}
+
+// renderPingURL is the loopback callback the Site writes into render scripts, without a token
+func renderPingURL(id string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/ping/%s", loopbackPort, id)
+}
+
+// withRenderPingToken adds token to the render script's callback URL. The Site writes the URL as a double-quoted Lua string, and its escaping leaves every character of the URL as written, so it appears literally. A script without the URL could never report back, so it's refused
+func withRenderPingToken(script, id, token string) (string, bool) {
+	// matched with its closing quote, so /ping/1 doesn't also match /ping/12
+	quoted := renderPingURL(id) + `"`
+	if !strings.Contains(script, quoted) {
+		return "", false
+	}
+
+	return strings.ReplaceAll(script, quoted, renderPingURL(id)+"/"+token+`"`), true
 }
 
 // renderSOAP is the BatchJobEx request for a render. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
@@ -285,7 +302,24 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := o.pool.Submit(id, "render", renderSOAP(id, string(script))); err != nil {
+	pingKey := renderPingKey(id)
+
+	pingToken, err := o.issuePingToken(pingKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	tokened, ok := withRenderPingToken(string(script), id, pingToken)
+	if !ok {
+		o.dropPingToken(pingKey, pingToken)
+		writeError(w, http.StatusBadRequest, "render script doesn't call back to "+renderPingURL(id))
+
+		return
+	}
+
+	if err := o.pool.Submit(id, "render", renderSOAP(id, tokened)); err != nil {
+		o.dropPingToken(pingKey, pingToken)
 		Log(c.InRed("Failed to start render " + id + ": " + err.Error()))
 		writeError(w, http.StatusInternalServerError, "failed to start render: "+err.Error())
 

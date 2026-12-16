@@ -25,13 +25,13 @@ var (
 	rePresenceURL = regexp.MustCompile(`[a-z]+://[^"'\s]+/game/serverpresence\?ticket=[^"'\s]+`)
 )
 
-// hostpingURL is where RCC scripts send a hosted place's statuses
-func hostpingURL(id int) string {
-	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d", loopbackPort, id)
+// hostpingURL is where RCC scripts send a hosted place's statuses, with the run's ping token
+func hostpingURL(id int, token string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
 }
 
 // hostScriptFor fills the host script's placeholders from the config and a serve loadscript
-func hostScriptFor(cfg config, serve string, id int) string {
+func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	baseURL := cfg.Domain
 
 	if m := reBaseURL.FindStringSubmatch(serve); m != nil {
@@ -56,7 +56,7 @@ func hostScriptFor(cfg config, serve string, id int) string {
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", strconv.Quote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id))
+	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", strconv.Quote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken))
 
 	return replacer.Replace(rccHostScript)
 }
@@ -96,13 +96,13 @@ func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
 }
 
 // composeHostScript builds the inline, RCC-safe host script for a place. Most of its parameters come from the Site's serve loadscript, which already has the right domain, map and authentication
-func (o *orbiter) composeHostScript(id int) (string, error) {
+func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
 	serve, err := o.fetchServeScript(id)
 	if err != nil {
 		return "", err
 	}
 
-	script := hostScriptFor(o.cfg, string(serve), id)
+	script := hostScriptFor(o.cfg, string(serve), id, pingToken)
 
 	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
 

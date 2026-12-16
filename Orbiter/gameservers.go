@@ -281,8 +281,8 @@ func (o *orbiter) closeRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 // hostJobSOAP is the OpenJobEx request for a hosted place: the reporting epilogue first, then the host script. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
-func (o *orbiter) hostJobSOAP(id int, script string) string {
-	epilogue := strings.ReplaceAll(hostEpilogue, "_PING_URL", hostpingURL(id))
+func (o *orbiter) hostJobSOAP(id int, pingToken, script string) string {
+	epilogue := strings.ReplaceAll(hostEpilogue, "_PING_URL", hostpingURL(id, pingToken))
 	full := epilogue + "\n\n" + script
 
 	// o.pool.expiration is not the raw env, which uses 0 for "never"
@@ -315,9 +315,19 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	script, err := o.composeHostScript(id)
+	pingKey := hostPingKey(id)
+
+	pingToken, err := o.issuePingToken(pingKey)
 	if err != nil {
 		relay.close()
+		return nil, err
+	}
+
+	script, err := o.composeHostScript(id, pingToken)
+	if err != nil {
+		o.dropPingToken(pingKey, pingToken)
+		relay.close()
+
 		return nil, err
 	}
 
@@ -325,7 +335,8 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 
 	Log(c.InBlue(fmt.Sprintf("Sending host job %d to RCC", id)))
 
-	if err := o.pool.Submit(jobID, "host", o.hostJobSOAP(id, script)); err != nil {
+	if err := o.pool.Submit(jobID, "host", o.hostJobSOAP(id, pingToken, script)); err != nil {
+		o.dropPingToken(pingKey, pingToken)
 		relay.close()
 		return nil, fmt.Errorf("start RCC job: %w", err)
 	}
@@ -649,7 +660,7 @@ func (o *orbiter) waitForServer(id int, timeout time.Duration) *gameserver {
 // hostPingRoute takes a hosted gameserver's status on the loopback listener. Its body is the status line, then an optional user id
 func (o *orbiter) hostPingRoute(w http.ResponseWriter, r *http.Request) {
 	id, ok := gameserverID(w, r)
-	if !ok {
+	if !ok || !o.requirePingToken(w, r, hostPingKey(id)) {
 		return
 	}
 

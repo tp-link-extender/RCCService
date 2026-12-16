@@ -373,7 +373,8 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	pool.jobs[j.id] = j
 	inst.jobs[j.id] = j
 
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1", "", "Rendering"); rec.Code != http.StatusOK {
+	token1, _ := o.issuePingToken(renderPingKey("job1"))
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token1, "", "Rendering"); rec.Code != http.StatusOK {
 		t.Fatalf("POST /ping/job1 = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
 
@@ -408,7 +409,8 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	pool.jobs[j2.id] = j2
 	inst.jobs[j2.id] = j2
 
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2", "", "Exploded"); rec.Code != http.StatusBadRequest {
+	token2, _ := o.issuePingToken(renderPingKey("job2"))
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2/"+token2, "", "Exploded"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad callback ping = %d, want 400", rec.Code)
 	}
 
@@ -459,7 +461,7 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 	o := testOrbiter(t)
 	o.pool = pool
 
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("hi")`); rec.Code != http.StatusAccepted {
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("hi", "http://127.0.0.1:64990/ping/job1")`); rec.Code != http.StatusAccepted {
 		t.Fatalf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
 	}
 
@@ -475,7 +477,7 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 		t.Errorf("render SOAP does not carry the job id:\n%s", calls[0].body)
 	}
 
-	if !strings.Contains(calls[0].body, xmlText.Replace(`print("hi")`)) {
+	if !strings.Contains(calls[0].body, xmlText.Replace(`print("hi", "http://127.0.0.1:64990/ping/job1/`)) {
 		t.Errorf("render SOAP does not carry the script:\n%s", calls[0].body)
 	}
 

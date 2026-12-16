@@ -31,7 +31,7 @@ func TestComposeHostScriptFailsWhenTheSiteDoes(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	if _, err := o.composeHostScript(42); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
+	if _, err := o.composeHostScript(42, "tok"); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
 		t.Errorf("composeHostScript error = %v, want a fetch serve script error", err)
 	}
 }
@@ -51,7 +51,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	script, err := o.composeHostScript(42)
+	script, err := o.composeHostScript(42, "tok")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 func TestHostScriptFallsBackToDomain(t *testing.T) {
 	if script := hostScriptFor(config{
 		Domain: "fallback.dev",
-	}, "no url here", 42); !strings.Contains(script, `"http://fallback.dev/asset/?id=42"`) {
+	}, "no url here", 42, "tok"); !strings.Contains(script, `"http://fallback.dev/asset/?id=42"`) {
 		t.Errorf("without a serve base, the domain is used")
 	}
 }
@@ -78,7 +78,7 @@ func TestHostScriptFallsBackToDomain(t *testing.T) {
 func TestHostScriptFillsEveryPlaceholder(t *testing.T) {
 	script := hostScriptFor(config{
 		Domain: "mercs.dev",
-	}, serveLoadscript, 42)
+	}, serveLoadscript, 42, "tok")
 
 	for _, p := range hostPlaceholders {
 		if strings.Contains(script, p) {
@@ -93,7 +93,7 @@ func TestHostScriptMapNoneSkipsTheMap(t *testing.T) {
 		MapLocation: "none",
 		MapOverride: true,
 	}
-	script := hostScriptFor(cfg, serveLoadscript, 42)
+	script := hostScriptFor(cfg, serveLoadscript, 42, "tok")
 
 	// the script's own guard, "if _MAP_LOCATION ~= "" then", becomes this once the map is empty
 	if !strings.Contains(script, `if "" ~= "" then`) {
@@ -112,7 +112,7 @@ func TestHostScriptMapOverrideIsVerbatim(t *testing.T) {
 		MapOverride: true,
 	}
 
-	if script := hostScriptFor(cfg, serveLoadscript, 42); !strings.Contains(script, `"https://example.com/map.rbxl"`) {
+	if script := hostScriptFor(cfg, serveLoadscript, 42, "tok"); !strings.Contains(script, `"https://example.com/map.rbxl"`) {
 		t.Errorf("the override map is not used verbatim")
 	}
 }
@@ -120,7 +120,7 @@ func TestHostScriptMapOverrideIsVerbatim(t *testing.T) {
 func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 	script := hostScriptFor(config{
 		Domain: "fallback.dev",
-	}, serveLoadscript, 42)
+	}, serveLoadscript, 42, "tok")
 	if !strings.Contains(script, `"http://www.mercs.dev/asset/?id=42"`) {
 		t.Errorf("map location did not use the serve script's base")
 	}
@@ -133,7 +133,7 @@ func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 func TestHostScriptUsesTheLoopbackHostping(t *testing.T) {
 	if script := hostScriptFor(config{
 		Domain: "mercs.dev",
-	}, serveLoadscript, 42); !strings.Contains(script, "http://127.0.0.1:64990/hostping/42") {
+	}, serveLoadscript, 42, "tok"); !strings.Contains(script, "http://127.0.0.1:64990/hostping/42/tok") {
 		t.Errorf("host script does not report to the loopback hostping route")
 	}
 }
