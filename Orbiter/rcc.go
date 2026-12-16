@@ -70,6 +70,9 @@ const (
 	// RCC instances need a while to start listening on their SOAP port
 	rccStartTimeout = 60 * time.Second
 
+	// render jobs expire after 30 seconds in RCC, so a slot whose render never called back is freed a while after that
+	renderSlotTimeout = 60 * time.Second
+
 	// lease renewal is sent with this much time left before a job expires
 	renewAt = 2
 )
@@ -331,21 +334,28 @@ func (p *pool) removeJob(j *job) {
 	}
 }
 
-// freeRenderSlot frees a render job's slot once the Site has been told about it.
-// Host jobs are closed with CloseJob
-func (p *pool) freeRenderSlot(id string) {
-	j := p.getJob(id)
+// freeRenderJob frees a render job's slot. Host jobs are closed with CloseJob
+func (p *pool) freeRenderJob(j *job) {
 	if j == nil || j.kind != "render" {
 		return
 	}
 
 	if instance := p.instanceOf(j); instance != nil {
 		instance.mu.Lock()
-		delete(instance.jobs, id)
+
+		// only this job's own slot, as a newer job may have taken its id
+		if instance.jobs[j.id] == j {
+			delete(instance.jobs, j.id)
+		}
 		instance.mu.Unlock()
 	}
 
 	p.removeJob(j)
+}
+
+// freeRenderSlot frees a render job's slot once its render has finished
+func (p *pool) freeRenderSlot(id string) {
+	p.freeRenderJob(p.getJob(id))
 }
 
 // rccArgv is the command line that starts an RCC instance on a port
@@ -792,9 +802,14 @@ func (p *pool) Submit(id, kind, soap string) error {
 	Log(c.InBlue(fmt.Sprintf("[submit] %s (%s) on instance port %d - RCC replied: %s", id, kind, instance.port, strings.TrimSpace(string(response)))))
 	Log(c.InGreen(fmt.Sprintf("Job %s (%s) started on instance port %d", id, kind, instance.port)))
 
-	// hosting jobs get their leases renewed, render jobs expire by themselves (30s)
-	if kind == "host" && p.renew {
+	// hosting jobs get their leases renewed, render jobs expire by themselves, and a render that never calls back must not hold its slot forever
+	switch {
+	case kind == "host" && p.renew:
 		go p.renewLoop(j)
+	case kind == "render":
+		time.AfterFunc(renderSlotTimeout, func() {
+			p.freeRenderJob(j)
+		})
 	}
 
 	return nil

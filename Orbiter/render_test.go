@@ -336,7 +336,7 @@ func serveBody(h http.Handler, method, path, bearer, body string) *httptest.Resp
 	return rec
 }
 
-func TestRenderPingRouteReportsToSiteAndFreesSlot(t *testing.T) {
+func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	var (
 		mu sync.Mutex
 		gotPath, gotAuth string
@@ -393,8 +393,9 @@ func TestRenderPingRouteReportsToSiteAndFreesSlot(t *testing.T) {
 		t.Errorf("site body = %q, want the Rendering update", gotBody)
 	}
 
-	if pool.getJob("job1") != nil {
-		t.Errorf("the ping did not free the render slot")
+	// the render is still in progress, so it keeps its slot until it completes
+	if pool.getJob("job1") != j {
+		t.Errorf("a Rendering ping freed the render slot")
 	}
 
 	// a bad callback is refused before the Site is told

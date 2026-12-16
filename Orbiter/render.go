@@ -243,7 +243,10 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	o.pool.freeRenderSlot(id)
+	// a render keeps its slot while it's still in progress
+	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
+		o.pool.freeRenderSlot(id)
+	}
 
 	if err := o.postRenderUpdate(id, payload); err != nil {
 		Log(c.InRed("Failed to send render " + id + " to the Site: " + err.Error()))
