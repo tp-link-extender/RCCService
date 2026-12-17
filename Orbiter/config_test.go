@@ -42,6 +42,10 @@ func TestLoadConfigAcceptsMinimalEnv(t *testing.T) {
 		t.Errorf("ENV=dev should set Dev")
 	}
 
+	if cfg.PrivateAddr != defaultPrivateAddr {
+		t.Errorf("PrivateAddr = %q, want %q", cfg.PrivateAddr, defaultPrivateAddr)
+	}
+
 	if cfg.MapOverride {
 		t.Errorf("RCC_MAP_LOCATION unset should not override the map")
 	}
@@ -54,6 +58,30 @@ func TestLoadConfigErrorNamesTheVariable(t *testing.T) {
 
 	if _, err := loadConfig(envOf(env)); err == nil || !strings.Contains(err.Error(), "SITE_URL") {
 		t.Fatalf("error = %v, want one naming SITE_URL", err)
+	}
+}
+
+func TestLoadConfigPrivateAddrAndProductionSiteURL(t *testing.T) {
+	env := validEnv()
+	env["PRIVATE_ADDR"] = "0.0.0.0:64991"
+	env["ENV"] = "production"
+	env["SITE_URL"] = "https://site.example.com"
+
+	cfg, err := loadConfig(envOf(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.PrivateAddr != "0.0.0.0:64991" {
+		t.Errorf("PrivateAddr = %q, want 0.0.0.0:64991", cfg.PrivateAddr)
+	}
+
+	for _, siteURL := range []string{"http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173"} {
+		env["SITE_URL"] = siteURL
+
+		if _, err := loadConfig(envOf(env)); err != nil {
+			t.Errorf("production loopback SITE_URL %q rejected: %v", siteURL, err)
+		}
 	}
 }
 
@@ -111,6 +139,16 @@ func TestLoadConfigRejects(t *testing.T) {
 		},
 		"missing setup domain": func(m map[string]string) {
 			delete(m, "SETUPDOMAIN")
+		},
+		"bad private address": func(m map[string]string) {
+			m["PRIVATE_ADDR"] = "localhost"
+		},
+		"bad private port": func(m map[string]string) {
+			m["PRIVATE_ADDR"] = "127.0.0.1:99999"
+		},
+		"plain HTTP site URL in production": func(m map[string]string) {
+			m["ENV"] = "production"
+			m["SITE_URL"] = "http://site.example.com"
 		},
 	}
 

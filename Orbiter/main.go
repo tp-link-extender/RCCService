@@ -73,9 +73,9 @@ func main() {
 
 	Fatal(err, "Failed to bind the loopback listener on "+loopbackAddr+".")
 
-	private, err := net.Listen("tcp", privateAddr)
+	private, err := net.Listen("tcp", cfg.PrivateAddr)
 
-	Fatal(err, "Failed to bind the Site listener on "+privateAddr+".")
+	Fatal(err, "Failed to bind the Site listener on "+cfg.PrivateAddr+".")
 	Log(c.InPurple("Starting RCCService..."))
 	Fatal(o.pool.start(), "RCCService took too long to start.")
 
@@ -84,6 +84,6 @@ func main() {
 		Fatal(newHTTPServer(o.loopbackMux()).Serve(loopback), "The loopback listener stopped.")
 	}()
 
-	Log(c.InGreen("~ Orbiter is up: Site on " + privateAddr + ", RCC and Studio on " + loopbackAddr + " ~"))
+	Log(c.InGreen("~ Orbiter is up: Site on " + cfg.PrivateAddr + ", RCC and Studio on " + loopbackAddr + " ~"))
 	Fatal(newHTTPServer(o.privateMux()).Serve(private), "The Site listener stopped.")
 }

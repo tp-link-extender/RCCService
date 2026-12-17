@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"runtime"
 	"slices"
@@ -15,6 +16,7 @@ type config struct {
 	Key, // ORBITER_KEY: the bearer for every Site-facing call, in both directions
 	Domain, // DOMAIN: the public domain, gs.{Domain} serves the status streams in production
 	SiteURL, // SITE_URL: the Site's address for the serve, place and render callbacks
+	PrivateAddr, // PRIVATE_ADDR: the address the private Site listener binds, loopback by default
 	SetupDomain string // SETUPDOMAIN: where the 2013 client files are downloaded from
 	Dev bool // ENV=dev: the status streams on :64992 over plain HTTP
 	MaxJobsPerRCC, RCCBasePort, HostExpiration int // seconds; 0 = jobs last practically forever and are closed explicitly
@@ -40,6 +42,33 @@ var placeholderKeys = []string{"password", "change-me-to-a-long-random-key", "re
 // isPlaceholderKey reports whether key is one of the example values
 func isPlaceholderKey(key string) bool {
 	return slices.Contains(placeholderKeys, key)
+}
+
+// isLoopbackHostname reports whether a URL hostname names localhost or a loopback IP address
+func isLoopbackHostname(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
+}
+
+// addrPort reads the port from a host:port listener address
+func addrPort(addr string) (int, error) {
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, err
+	}
+
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("port must be between 1 and 65535")
+	}
+
+	return port, nil
 }
 
 // loadConfig reads and checks the environment. lookup is os.LookupEnv in production
@@ -94,13 +123,15 @@ func loadConfig(lookup func(string) (string, bool)) (config, error) {
 	cfg.Domain = str("DOMAIN")
 	cfg.SetupDomain = str("SETUPDOMAIN")
 	cfg.SiteURL = str("SITE_URL")
+	cfg.PrivateAddr = get("PRIVATE_ADDR")
+
+	if cfg.PrivateAddr == "" {
+		cfg.PrivateAddr = defaultPrivateAddr
+	}
 
 	if err == nil {
-		switch u, parseErr := url.Parse(cfg.SiteURL); {
-		case parseErr != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
-			err = errors.New("SITE_URL must be an absolute http or https URL")
-		case strings.HasSuffix(cfg.SiteURL, "/"):
-			err = errors.New("SITE_URL must not end with a slash")
+		if _, addrErr := addrPort(cfg.PrivateAddr); addrErr != nil {
+			err = fmt.Errorf("PRIVATE_ADDR must be a host:port address: %w", addrErr)
 		}
 	}
 
@@ -111,6 +142,17 @@ func loadConfig(lookup func(string) (string, bool)) (config, error) {
 	default:
 		if err == nil {
 			err = errors.New(`ENV must be "dev" or "production"`)
+		}
+	}
+
+	if err == nil {
+		switch u, parseErr := url.Parse(cfg.SiteURL); {
+		case parseErr != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "":
+			err = errors.New("SITE_URL must be an absolute http or https URL")
+		case strings.HasSuffix(cfg.SiteURL, "/"):
+			err = errors.New("SITE_URL must not end with a slash")
+		case !cfg.Dev && u.Scheme == "http" && !isLoopbackHostname(u.Hostname()):
+			err = errors.New("SITE_URL must use https in production unless it points at loopback")
 		}
 	}
 

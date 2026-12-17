@@ -43,7 +43,7 @@ const (
 	publicPort = 64992 // browsers, in dev only; production serves gs.{DOMAIN} on 443
 
 	loopbackAddr = "127.0.0.1:64990"
-	privateAddr = ":64991"
+	defaultPrivateAddr = "127.0.0.1:64991"
 	publicAddr = ":64992"
 
 	// render ids are SurrealDB record ids
@@ -84,10 +84,15 @@ func keyMatches(r *http.Request, key string) bool {
 }
 
 func newOrbiter(cfg config, version string) *orbiter {
+	privatePortReserved := privatePort
+	if port, err := addrPort(cfg.PrivateAddr); err == nil {
+		privatePortReserved = port
+	}
+
 	return &orbiter{
 		cfg: cfg,
 		version: version,
-		pool: newPool(cfg, loopbackPort, privatePort, publicPort),
+		pool: newPool(cfg, loopbackPort, privatePortReserved, publicPort),
 		site: &http.Client{
 			Timeout: 60 * time.Second,
 		},
