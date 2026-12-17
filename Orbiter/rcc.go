@@ -281,9 +281,8 @@ func (p *pool) instanceOf(j *job) *rccInstance {
 	return j.instance
 }
 
-// pickInstance grabs the same-kind instance with the fewest active jobs; ok = one was found.
-// Render and host instances never share jobs
-func (p *pool) pickInstance(kind string) (instance *rccInstance, ok bool) {
+// pickInstance places a job on the same-kind instance with the fewest active jobs; ok = one had room. The slot is taken under the pool lock, so concurrent submits can't both see the same free slot and push an instance past maxJobs. Render and host instances never share jobs
+func (p *pool) pickInstance(j *job) (instance *rccInstance, ok bool) {
 	p.mu.Lock()
 
 	defer p.mu.Unlock()
@@ -291,7 +290,7 @@ func (p *pool) pickInstance(kind string) (instance *rccInstance, ok bool) {
 	fewest := p.maxJobs
 
 	for _, ins := range p.instances {
-		if ins.kind != kind {
+		if ins.kind != j.kind {
 			continue
 		}
 
@@ -307,7 +306,23 @@ func (p *pool) pickInstance(kind string) (instance *rccInstance, ok bool) {
 		}
 	}
 
-	return instance, instance != nil
+	if instance == nil {
+		return nil, false
+	}
+
+	instance.mu.Lock()
+
+	defer instance.mu.Unlock()
+
+	// the instance may have died since it was counted
+	if !instance.alive {
+		return nil, false
+	}
+
+	instance.jobs[j.id] = j
+	j.instance = instance
+
+	return instance, true
 }
 
 // release forgets an instance that has stopped for good, so its port can be used again
@@ -673,8 +688,8 @@ func (p *pool) run(i *rccInstance) {
 	}
 }
 
-// spawn adds an instance to the pool and starts its process on a newly allocated port
-func (p *pool) spawn(kind string) (*rccInstance, error) {
+// spawn adds an instance to the pool and starts its process on a newly allocated port. A non-nil j is placed on it before any other submit can see it
+func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 	exe, err := findRCCExe()
 	if err != nil {
 		return nil, err
@@ -694,6 +709,11 @@ func (p *pool) spawn(kind string) (*rccInstance, error) {
 	}
 
 	p.mu.Lock()
+
+	if j != nil {
+		instance.jobs[j.id] = j
+		j.instance = instance
+	}
 
 	p.instances = append(p.instances, instance)
 
@@ -742,7 +762,11 @@ func (p *pool) Submit(id, kind, soap string) error {
 	fail := func(err error) error {
 		if instance != nil {
 			instance.mu.Lock()
-			delete(instance.jobs, id)
+
+			// only this job's own slot, as a newer job may have taken its id
+			if instance.jobs[id] == j {
+				delete(instance.jobs, id)
+			}
 			instance.mu.Unlock()
 		}
 
@@ -751,32 +775,26 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 		return err
 	}
-	instance, ok := p.pickInstance(kind)
 
+	instance, ok := p.pickInstance(j)
 	if !ok {
 		Log(c.InBlue(fmt.Sprintf("All %s RCCService instances are full, spawning a new one...", kind)))
 
 		var err error
 
-		instance, err = p.spawn(kind)
+		instance, err = p.spawn(kind, j)
 		if err != nil {
 			return fail(fmt.Errorf("spawn new RCCService instance: %w", err))
 		}
 	}
 
 	// a close request for the same ID may have removed the job while an instance was found
-	p.mu.Lock()
-	if p.jobs[id] != j {
-		p.mu.Unlock()
+	if p.getJob(id) != j {
 		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 
-	j.instance = instance
-
-	p.mu.Unlock()
 	instance.mu.Lock()
 
-	instance.jobs[id] = j
 	started := instance.started
 
 	instance.mu.Unlock()
@@ -817,7 +835,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 // start spawns the always-on render instance and waits until it answers
 func (p *pool) start() error {
-	instance, err := p.spawn("render")
+	instance, err := p.spawn("render", nil)
 	if err != nil {
 		return fmt.Errorf("spawn initial RCCService instance: %w", err)
 	}

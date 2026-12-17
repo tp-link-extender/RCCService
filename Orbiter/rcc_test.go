@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -325,7 +326,7 @@ func TestSpawnRefusesAMissingExecutable(t *testing.T) {
 		reserved: map[int]struct{}{},
 	}
 
-	if inst, err := p.spawn("render"); inst != nil || err == nil || !strings.Contains(err.Error(), "not found") {
+	if inst, err := p.spawn("render", nil); inst != nil || err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("spawn = %v, %v, want an immediate not-found refusal", inst, err)
 	}
 
@@ -410,15 +411,15 @@ func TestPickInstance(t *testing.T) {
 		instances: []*rccInstance{busy, free, dead, host},
 	}
 
-	if got, ok := p.pickInstance("render"); !ok || got != free {
+	if got, ok := p.pickInstance(&job{id: "r", kind: "render"}); !ok || got != free {
 		t.Errorf("pickInstance(render) = %v, %v, want the live render instance with fewest jobs", got, ok)
 	}
 
-	if got, ok := p.pickInstance("host"); !ok || got != host {
+	if got, ok := p.pickInstance(&job{id: "h", kind: "host"}); !ok || got != host {
 		t.Errorf("pickInstance(host) = %v, %v, want the host instance", got, ok)
 	}
 
-	if _, ok := p.pickInstance("studio"); ok {
+	if _, ok := p.pickInstance(&job{id: "s", kind: "studio"}); ok {
 		t.Errorf("pickInstance(studio) found an instance")
 	}
 
@@ -427,12 +428,40 @@ func TestPickInstance(t *testing.T) {
 		instances: []*rccInstance{testInstance(5, "render", true, 1), testInstance(6, "render", true, 1)},
 	}
 
-	if _, ok := full.pickInstance("render"); ok {
+	if _, ok := full.pickInstance(&job{id: "r", kind: "render"}); ok {
 		t.Errorf("pickInstance found room in a full pool")
 	}
 
-	if n := free.countJobs(); n != 1 {
-		t.Errorf("countJobs = %d, want 1", n)
+	// the picked render instance holds the new job, and the host instance its own
+	if n := free.countJobs(); n != 2 {
+		t.Errorf("countJobs = %d, want 2 once the picked job took its slot", n)
+	}
+}
+
+func TestPickInstanceNeverOverfills(t *testing.T) {
+	inst := testInstance(1, "render", true, 0)
+	p := &pool{
+		maxJobs: 3,
+		instances: []*rccInstance{inst},
+	}
+
+	var (
+		wg sync.WaitGroup
+		placed atomic.Int32
+	)
+
+	for i := range 50 {
+		wg.Go(func() {
+			if _, ok := p.pickInstance(&job{id: strconv.Itoa(i), kind: "render"}); ok {
+				placed.Add(1)
+			}
+		})
+	}
+
+	wg.Wait()
+
+	if n := placed.Load(); n != 3 || inst.countJobs() != 3 {
+		t.Errorf("placed %d jobs, instance holds %d, want 3 and 3", n, inst.countJobs())
 	}
 }
 
