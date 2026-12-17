@@ -266,13 +266,18 @@ func (p *pool) allocPort() (int, error) {
 	return 0, errors.New("no available ports")
 }
 
-// getJob returns the job with an id, or nil
-func (p *pool) getJob(id string) *job {
+// jobKey keys jobs by kind and id, so a numeric render id can't collide with a host place id
+func jobKey(kind, id string) string {
+	return kind + "/" + id
+}
+
+// getJob returns the job of a kind with an id, or nil
+func (p *pool) getJob(kind, id string) *job {
 	p.mu.Lock()
 
 	defer p.mu.Unlock()
 
-	return p.jobs[id]
+	return p.jobs[jobKey(kind, id)]
 }
 
 // instanceOf reads a job's instance under the pool lock
@@ -347,8 +352,9 @@ func (p *pool) removeJob(j *job) {
 
 	defer p.mu.Unlock()
 
-	if p.jobs[j.id] == j {
-		delete(p.jobs, j.id)
+	key := jobKey(j.kind, j.id)
+	if p.jobs[key] == j {
+		delete(p.jobs, key)
 	}
 }
 
@@ -373,7 +379,7 @@ func (p *pool) freeRenderJob(j *job) {
 
 // freeRenderSlot frees a render job's slot once its render has finished
 func (p *pool) freeRenderSlot(id string) {
-	p.freeRenderJob(p.getJob(id))
+	p.freeRenderJob(p.getJob("render", id))
 }
 
 // rccArgv is the command line that starts an RCC instance on a port
@@ -494,8 +500,8 @@ func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
 }
 
 // CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
-func (p *pool) CloseJob(id string) {
-	j := p.getJob(id)
+func (p *pool) CloseJob(kind, id string) {
+	j := p.getJob(kind, id)
 	if j == nil {
 		return
 	}
@@ -757,7 +763,8 @@ func waitForRCC(port int) error {
 // Submit adds a job to the pool, sends the SOAP request to an instance (spawning a new instance if they're all full), and starts lease renewal for host jobs
 func (p *pool) Submit(id, kind, soap string) error {
 	p.mu.Lock()
-	if _, exists := p.jobs[id]; exists {
+	key := jobKey(kind, id)
+	if _, exists := p.jobs[key]; exists {
 		p.mu.Unlock()
 		return errors.New("job " + id + " already exists")
 	}
@@ -767,7 +774,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 		kind: kind,
 		stopRenew: make(chan struct{}),
 	}
-	p.jobs[id] = j
+	p.jobs[key] = j
 
 	p.mu.Unlock()
 
@@ -804,7 +811,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 	}
 
 	// a close request for the same ID may have removed the job while an instance was found
-	if p.getJob(id) != j {
+	if p.getJob(kind, id) != j {
 		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 

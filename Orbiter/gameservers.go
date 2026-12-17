@@ -345,7 +345,7 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	server := newGameserver(id, engineRCC, relay)
 	server.stopFn = func() error {
 		o.dropPingToken(pingKey, pingToken)
-		o.pool.CloseJob(jobID)
+		o.pool.CloseJob("host", jobID)
 
 		return nil
 	}

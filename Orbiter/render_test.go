@@ -370,7 +370,7 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 		instance: inst,
 		stopRenew: make(chan struct{}),
 	}
-	pool.jobs[j.id] = j
+	pool.jobs[jobKey(j.kind, j.id)] = j
 	inst.jobs[j.id] = j
 
 	token1, _ := o.issuePingToken(renderPingKey("job1"))
@@ -395,7 +395,7 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	}
 
 	// the render is still in progress, so it keeps its slot until it completes
-	if pool.getJob("job1") != j {
+	if pool.getJob("render", "job1") != j {
 		t.Errorf("a Rendering ping freed the render slot")
 	}
 
@@ -406,7 +406,7 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 		instance: inst,
 		stopRenew: make(chan struct{}),
 	}
-	pool.jobs[j2.id] = j2
+	pool.jobs[jobKey(j2.kind, j2.id)] = j2
 	inst.jobs[j2.id] = j2
 
 	token2, _ := o.issuePingToken(renderPingKey("job2"))
@@ -481,7 +481,7 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 		t.Errorf("render SOAP does not carry the script:\n%s", calls[0].body)
 	}
 
-	if pool.getJob("job1") == nil {
+	if pool.getJob("render", "job1") == nil {
 		t.Errorf("the render job was not registered with the pool")
 	}
 }

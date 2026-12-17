@@ -493,8 +493,8 @@ func TestPoolJobBookkeeping(t *testing.T) {
 			instance: inst,
 			stopRenew: make(chan struct{}),
 		}
-		p.jobs[render.id] = render
-		p.jobs[host.id] = host
+		p.jobs[jobKey(render.kind, render.id)] = render
+		p.jobs[jobKey(host.kind, host.id)] = host
 		inst.jobs[render.id] = render
 		inst.jobs[host.id] = host
 
@@ -503,11 +503,11 @@ func TestPoolJobBookkeeping(t *testing.T) {
 
 	t.Run("getJob and instanceOf", func(t *testing.T) {
 		p, inst, render, _ := newPool()
-		if p.getJob("render-job") != render {
+		if p.getJob("render", "render-job") != render {
 			t.Errorf("getJob did not return the render job")
 		}
 
-		if p.getJob("missing") != nil {
+		if p.getJob("render", "missing") != nil {
 			t.Errorf("getJob returned a job for an unknown id")
 		}
 
@@ -521,17 +521,17 @@ func TestPoolJobBookkeeping(t *testing.T) {
 			id: render.id,
 			kind: "render",
 		}
-		p.jobs[render.id] = newer
+		p.jobs[jobKey(render.kind, render.id)] = newer
 
 		p.removeJob(render)
 
-		if p.jobs[render.id] != newer {
+		if p.jobs[jobKey(render.kind, render.id)] != newer {
 			t.Errorf("removing the old job dropped its replacement")
 		}
 
 		p.removeJob(newer)
 
-		if _, ok := p.jobs[render.id]; ok {
+		if _, ok := p.jobs[jobKey(render.kind, render.id)]; ok {
 			t.Errorf("removing the current job left it registered")
 		}
 	})
@@ -541,13 +541,13 @@ func TestPoolJobBookkeeping(t *testing.T) {
 		p.freeRenderSlot("missing")
 		p.freeRenderSlot(host.id)
 
-		if p.getJob(host.id) != host {
+		if p.getJob("host", host.id) != host {
 			t.Errorf("freeRenderSlot dropped a host job")
 		}
 
 		p.freeRenderSlot(render.id)
 
-		if p.getJob(render.id) != nil {
+		if p.getJob("render", render.id) != nil {
 			t.Errorf("freeRenderSlot left the render job in the pool")
 		}
 
@@ -568,6 +568,51 @@ func TestPoolJobBookkeeping(t *testing.T) {
 			t.Errorf("release kept the instance in the pool")
 		}
 	})
+}
+
+func TestPoolJobIDsDoNotCollideAcrossKinds(t *testing.T) {
+	renderInst := testInstance(64989, "render", true, 0)
+	hostInst := testInstance(64990, "host", true, 0)
+	p := &pool{
+		maxJobs: 3,
+		jobs: map[string]*job{},
+		instances: []*rccInstance{renderInst, hostInst},
+		reserved: map[int]struct{}{64989: {}, 64990: {}},
+	}
+	render := &job{
+		id: "42",
+		kind: "render",
+		instance: renderInst,
+		stopRenew: make(chan struct{}),
+	}
+	host := &job{
+		id: "42",
+		kind: "host",
+		instance: hostInst,
+		stopRenew: make(chan struct{}),
+	}
+	p.jobs[jobKey("render", "42")] = render
+	p.jobs[jobKey("host", "42")] = host
+	renderInst.jobs["42"] = render
+	hostInst.jobs["42"] = host
+
+	if p.getJob("render", "42") != render {
+		t.Errorf("getJob did not find the render job")
+	}
+
+	if p.getJob("host", "42") != host {
+		t.Errorf("getJob did not find the host job with the same numeric id")
+	}
+
+	p.freeRenderSlot("42")
+
+	if p.getJob("render", "42") != nil {
+		t.Errorf("freeRenderSlot left the render job in the pool")
+	}
+
+	if p.getJob("host", "42") != host || hostInst.jobs["42"] != host {
+		t.Errorf("freeing render id 42 dropped host job 42")
+	}
 }
 
 func (r *testReadCloser) Close() error {
@@ -692,12 +737,12 @@ func TestCloseJobFaultStillFreesSlot(t *testing.T) {
 		instance: inst,
 		stopRenew: make(chan struct{}),
 	}
-	p.jobs[j.id] = j
+	p.jobs[jobKey(j.kind, j.id)] = j
 	inst.jobs[j.id] = j
 
-	p.CloseJob("h1")
+	p.CloseJob("host", "h1")
 
-	if p.getJob("h1") != nil {
+	if p.getJob("host", "h1") != nil {
 		t.Errorf("a faulted close left the job in the pool")
 	}
 
@@ -727,16 +772,16 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 		instance: inst,
 		stopRenew: make(chan struct{}),
 	}
-	p.jobs[j.id] = j
+	p.jobs[jobKey(j.kind, j.id)] = j
 	inst.jobs[j.id] = j
 
-	p.CloseJob("missing")
+	p.CloseJob("host", "missing")
 	mu.Lock()
 	if len(calls) != 0 {
 		t.Fatalf("closing an unknown job sent %d requests", len(calls))
 	}
 	mu.Unlock()
-	p.CloseJob("h1")
+	p.CloseJob("host", "h1")
 	mu.Lock()
 
 	defer mu.Unlock()
@@ -757,7 +802,7 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 		t.Errorf("close body still names CloseJobEx:\n%s", calls[0].body)
 	}
 
-	if p.getJob("h1") != nil {
+	if p.getJob("host", "h1") != nil {
 		t.Errorf("close left the job in the pool")
 	}
 
@@ -776,7 +821,7 @@ func TestSubmitFaultUndoesJob(t *testing.T) {
 		t.Fatalf("submit error = %v, want a SOAP fault error", err)
 	}
 
-	if p.getJob("job1") != nil {
+	if p.getJob("render", "job1") != nil {
 		t.Errorf("a faulted submit left the job in the pool")
 	}
 
@@ -804,7 +849,7 @@ func TestSubmitRegistersJobOnInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	j := p.getJob("job1")
+	j := p.getJob("render", "job1")
 	if j == nil || j.kind != "render" {
 		t.Fatalf("job = %v, want the submitted render job registered", j)
 	}
@@ -949,7 +994,7 @@ func TestSubmitHostJobRenewsLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	defer p.CloseJob("h1")
+	defer p.CloseJob("host", "h1")
 
 	waitFor(t, "a lease renewal for the submitted job", func() bool {
 		return renewals.Load() >= 1
