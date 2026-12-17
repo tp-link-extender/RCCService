@@ -95,3 +95,69 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 	// closing twice is safe
 	relay.close()
 }
+
+func TestRelayCapsSessions(t *testing.T) {
+	const id = 777002
+
+	gs, err := net.ListenUDP("udp4", &net.UDPAddr{
+		IP: net.IPv4(127, 0, 0, 1),
+		Port: idToPort(id),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer gs.Close()
+
+	go func() {
+		buf := make([]byte, 2048)
+
+		for {
+			n, addr, err := gs.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+
+			gs.WriteToUDP(buf[:n], addr)
+		}
+	}()
+
+	relay, err := startRelay(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer relay.close()
+
+	// roundTrip reports whether a new client gets its packet echoed through the relay
+	roundTrip := func() bool {
+		client, err := net.DialUDP("udp4", nil, &net.UDPAddr{
+			IP: net.IPv4(127, 0, 0, 1),
+			Port: relay.port,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		t.Cleanup(func() {
+			client.Close()
+		})
+
+		client.SetDeadline(time.Now().Add(time.Second))
+		client.Write([]byte("hi"))
+
+		_, err = client.Read(make([]byte, 16))
+
+		return err == nil
+	}
+
+	for i := range maxRelaySessions {
+		if !roundTrip() {
+			t.Fatalf("client %d was refused below the cap", i)
+		}
+	}
+
+	if roundTrip() {
+		t.Errorf("a client past the cap of %d still got a session", maxRelaySessions)
+	}
+}

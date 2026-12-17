@@ -35,6 +35,9 @@ const (
 
 	// relayBufferSize is the largest UDP datagram
 	relayBufferSize = 65535
+
+	// maxRelaySessions caps the clients one relay serves at once. Each costs a socket and a goroutine, and UDP source addresses can be spoofed, so without a cap a flood of fake clients could run the machine out of sockets
+	maxRelaySessions = 256
 )
 
 // idToPort is the port a gameserver listens on for its place
@@ -157,8 +160,13 @@ func (r *udpRelay) run() {
 		mu.Lock()
 
 		s, exists := sessions[key]
+		full := len(sessions) >= maxRelaySessions
 
 		mu.Unlock()
+
+		if !exists && full {
+			continue
+		}
 
 		if !exists {
 			gsAddr := &net.UDPAddr{
