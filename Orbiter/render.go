@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	c "github.com/TwiN/go-color"
 	"github.com/kovidgoyal/imaging"
@@ -304,7 +305,7 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 
 	pingKey := renderPingKey(id)
 
-	pingToken, err := o.issuePingToken(pingKey)
+	pingToken, previous, err := o.swapPingToken(pingKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -312,19 +313,24 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 
 	tokened, ok := withRenderPingToken(string(script), id, pingToken)
 	if !ok {
-		o.dropPingToken(pingKey, pingToken)
+		o.restorePingToken(pingKey, pingToken, previous)
 		writeError(w, http.StatusBadRequest, "render script doesn't call back to "+renderPingURL(id))
 
 		return
 	}
 
 	if err := o.pool.Submit(id, "render", renderSOAP(id, tokened)); err != nil {
-		o.dropPingToken(pingKey, pingToken)
+		o.restorePingToken(pingKey, pingToken, previous)
 		Log(c.InRed("Failed to start render " + id + ": " + err.Error()))
 		writeError(w, http.StatusInternalServerError, "failed to start render: "+err.Error())
 
 		return
 	}
+
+	// a render that never calls back loses its slot after renderSlotTimeout, and its token with it
+	time.AfterFunc(renderSlotTimeout, func() {
+		o.dropPingToken(pingKey, pingToken)
+	})
 
 	w.WriteHeader(http.StatusAccepted)
 }

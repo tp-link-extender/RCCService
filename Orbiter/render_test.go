@@ -485,3 +485,58 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 		t.Errorf("the render job was not registered with the pool")
 	}
 }
+
+func TestDuplicateRenderKeepsTheFirstRunsToken(t *testing.T) {
+	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		w.Write([]byte("ok"))
+	})
+	o := testOrbiter(t)
+	o.pool = pool
+
+	script := `print("http://127.0.0.1:64990/ping/job1")`
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusAccepted {
+		t.Fatalf("first render = %d, want 202", rec.Code)
+	}
+
+	o.pingMu.Lock()
+	first := o.pingTokens[renderPingKey("job1")]
+	o.pingMu.Unlock()
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("duplicate render = %d, want 500", rec.Code)
+	}
+
+	if !o.pingTokenMatches(renderPingKey("job1"), first) {
+		t.Errorf("a refused duplicate render replaced the running render's ping token")
+	}
+}
+
+func TestRestorePingToken(t *testing.T) {
+	o := testOrbiter(t)
+
+	token, previous, _ := o.swapPingToken("k")
+	o.restorePingToken("k", token, previous)
+
+	if _, ok := o.pingTokens["k"]; ok {
+		t.Errorf("restoring a first token left it behind")
+	}
+
+	old, _ := o.issuePingToken("k")
+	token, previous, _ = o.swapPingToken("k")
+	newer, _ := o.issuePingToken("k")
+
+	// a newer run's token is never rolled back
+	o.restorePingToken("k", token, previous)
+
+	if !o.pingTokenMatches("k", newer) {
+		t.Errorf("restore rolled back a newer token")
+	}
+
+	token, previous, _ = o.swapPingToken("k")
+	o.restorePingToken("k", token, previous)
+
+	if !o.pingTokenMatches("k", newer) || o.pingTokenMatches("k", old) {
+		t.Errorf("restore did not hand back the previous token")
+	}
+}
