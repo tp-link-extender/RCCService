@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -711,22 +710,16 @@ func TestRenderPingTokenIsAddedAndRequired(t *testing.T) {
 	}
 }
 
-func TestStreamStopsWaitingWhenTheClientLeaves(t *testing.T) {
+func TestStreamUnknownGameserverIs404Immediately(t *testing.T) {
 	o := testOrbiter(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/404", nil)
-	done := make(chan struct{})
+	start := time.Now()
+	rec := serve(o.publicMux(), http.MethodGet, "/404", "")
 
-	go func() {
-		o.publicMux().ServeHTTP(httptest.NewRecorder(), req)
-		close(done)
-	}()
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /404 = %d, want 404", rec.Code)
+	}
 
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("the stream kept waiting for a server after its client left")
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("unknown stream returned after %s, want immediately", elapsed)
 	}
 }

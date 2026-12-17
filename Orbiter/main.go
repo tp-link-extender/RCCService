@@ -23,11 +23,21 @@ func certLogger(w io.Writer) *zap.Logger {
 	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
 }
 
-// newHTTPServer wraps a handler with a header deadline, so a client that never finishes its headers can't hold a connection open forever. There's no write deadline, as the status streams stay open for as long as a server is starting
+const (
+	// httpIdleTimeout closes idle keep-alive connections that aren't carrying a status stream
+	httpIdleTimeout = 60 * time.Second
+
+	// maxHTTPHeaderBytes bounds request headers on the Orbiter's listeners
+	maxHTTPHeaderBytes = 64 << 10
+)
+
+// newHTTPServer wraps a handler with a header deadline, idle timeout and header size cap, so a slow or idle client can't hold a connection open forever. There's no read body or write deadline, as large pings/render scripts can be slow to arrive and status streams stay open for as long as a server is starting
 func newHTTPServer(h http.Handler) *http.Server {
 	return &http.Server{
 		Handler: h,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout: httpIdleTimeout,
+		MaxHeaderBytes: maxHTTPHeaderBytes,
 	}
 }
 

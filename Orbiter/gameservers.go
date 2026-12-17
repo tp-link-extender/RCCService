@@ -739,13 +739,13 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	Log(fmt.Sprintf("[stream] %d request received", id))
-
-	server := o.waitForServer(r.Context(), id, streamWait)
+	server, _ := o.gameserverByID(id)
 	if server == nil {
 		writeError(w, http.StatusNotFound, "gameserver not found for this ID")
 		return
 	}
+
+	Log(fmt.Sprintf("[stream] %d request received", id))
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {

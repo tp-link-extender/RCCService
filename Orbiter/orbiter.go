@@ -52,9 +52,8 @@ const (
 	// the callbacks a gameserver sends are a word and maybe a user id, so anything bigger is junk
 	hostStatusLimit = 4096
 
-	// how long a start or a stream waits for a server that's still being registered
+	// how long a host ping waits for a server that's still being registered
 	serverWait = 2 * time.Second
-	streamWait = 30 * time.Second
 )
 
 var (
