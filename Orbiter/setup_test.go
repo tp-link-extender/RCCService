@@ -4,10 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -187,10 +190,18 @@ func TestSetupURL(t *testing.T) {
 	for domain, want := range map[string]string{
 		"example.com": "https://example.com",
 		"http://localhost:63488": "http://localhost:63488",
+		"http://127.0.0.1:63488": "http://127.0.0.1:63488",
 		"https://setup.example.com": "https://setup.example.com",
 	} {
-		if got := setupURL(domain); got != want {
-			t.Errorf("setupURL(%q) = %q, want %q", domain, got, want)
+		got, err := setupURL(domain)
+		if err != nil || got != want {
+			t.Errorf("setupURL(%q) = (%q, %v), want (%q, nil)", domain, got, err, want)
+		}
+	}
+
+	for _, domain := range []string{"http://setup.example.com", "http://192.0.2.1", "ftp://setup.example.com", "http://"} {
+		if got, err := setupURL(domain); err == nil {
+			t.Errorf("setupURL(%q) = %q, want it rejected", domain, got)
 		}
 	}
 }
@@ -363,5 +374,31 @@ func TestLoadFromSetupDownloadsOnce(t *testing.T) {
 
 	if n := downloads.Load(); n != 1 {
 		t.Errorf("archive downloads = %d, want 1", n)
+	}
+}
+
+func TestInstallSetupRejectsOversizedDownload(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.FormatInt(maxSetupDownloadBytes+1, 10))
+	}))
+
+	defer srv.Close()
+
+	if err := InstallSetup(srv.URL, "1.2.3"); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Errorf("oversized setup download error = %v, want an exceeds error", err)
+	}
+}
+
+func TestLimitReaderReportsItsError(t *testing.T) {
+	l := &limitReader{
+		r: strings.NewReader("abcdef"),
+		remaining: 3,
+		err: errSetupDownloadTooLarge,
+	}
+
+	if _, err := io.ReadAll(l); !errors.Is(err, errSetupDownloadTooLarge) {
+		t.Errorf("limitReader error = %v, want errSetupDownloadTooLarge", err)
 	}
 }

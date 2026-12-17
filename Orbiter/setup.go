@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	c "github.com/TwiN/go-color"
 )
@@ -26,6 +28,15 @@ const (
 
 	// maxExtractEntries bounds how many tar entries a version archive may hold. The 2013 client has under 1000 entries
 	maxExtractEntries = 10_000
+
+	// maxSetupDownloadBytes bounds the compressed setup download. The 2013 client is around 160 MB extracted, so 512 MiB leaves room for a compressed archive
+	maxSetupDownloadBytes = 512 << 20
+
+	// maxVersionResponseBytes bounds the setup domain's version name response, which is at most 64 characters plus whitespace
+	maxVersionResponseBytes = 1024
+
+	// setupRequestTimeout bounds every setup HTTP request, including reading the downloaded archive
+	setupRequestTimeout = 10 * time.Minute
 )
 
 // versionPattern matches the client version names the setup domain serves, which double as directory names
@@ -40,17 +51,23 @@ func checkVersion(version string) error {
 	return nil
 }
 
-// errExtractTooLarge marks a tar stream that read past the extraction byte limit
-var errExtractTooLarge = errors.New("version archive exceeds the extraction byte limit")
+var (
+	// errExtractTooLarge marks a tar stream that read past the extraction byte limit
+	errExtractTooLarge = errors.New("version archive exceeds the extraction byte limit")
 
-// extractLimitReader reads at most remaining bytes and reports an error rather than EOF once the stream goes past them, so a truncated archive can't look complete
-type extractLimitReader struct {
+	// errSetupDownloadTooLarge marks a setup download that read past its byte limit
+	errSetupDownloadTooLarge = errors.New("setup download exceeds its byte limit")
+)
+
+// limitReader reads at most remaining bytes and reports its limit error rather than EOF once the stream goes past them, so a truncated archive or download can't look complete
+type limitReader struct {
 	r io.Reader
 	remaining int64
 	exceeded bool
+	err error
 }
 
-func (l *extractLimitReader) Read(p []byte) (int, error) {
+func (l *limitReader) Read(p []byte) (int, error) {
 	if int64(len(p)) > l.remaining+1 {
 		p = p[:l.remaining+1]
 	}
@@ -61,10 +78,15 @@ func (l *extractLimitReader) Read(p []byte) (int, error) {
 	if l.remaining < 0 {
 		l.exceeded = true
 
-		return 0, errExtractTooLarge
+		return 0, l.err
 	}
 
 	return n, err
+}
+
+// setupClient is the HTTP client used for setup domain requests, with a timeout so a stalled server can't hold the download open forever
+var setupClient = &http.Client{
+	Timeout: setupRequestTimeout,
 }
 
 // extractVersionLimited writes a tar stream's contents into dir, which is rooted so entries such as ../x can't write outside it, with explicit limits on the tar stream's total bytes and entry count
@@ -76,9 +98,10 @@ func extractVersionLimited(r io.Reader, dir string, maxBytes int64, maxEntries i
 
 	defer root.Close()
 
-	limited := &extractLimitReader{
+	limited := &limitReader{
 		r: r,
 		remaining: maxBytes,
+		err: errExtractTooLarge,
 	}
 	entries := 0
 
@@ -142,13 +165,22 @@ func extractVersion(r io.Reader, dir string) error {
 	return extractVersionLimited(r, dir, maxExtractBytes, maxExtractEntries)
 }
 
-// setupURL returns an absolute setup domain; a domain with a scheme, such as http://localhost:63488 for dev, is used as it is
-func setupURL(domain string) string {
-	if found := strings.Contains(domain, "://"); !found {
-		return "https://" + domain
+// setupURL returns an absolute setup domain; a domain with a scheme, such as http://localhost:63488 for dev, is used as it is. Plain HTTP is refused unless it points at loopback
+func setupURL(domain string) (string, error) {
+	if !strings.Contains(domain, "://") {
+		domain = "https://" + domain
 	}
 
-	return domain
+	u, err := url.Parse(domain)
+	if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("SETUPDOMAIN must be an absolute http or https URL: %q", domain)
+	}
+
+	if u.Scheme == "http" && !isLoopbackHostname(u.Hostname()) {
+		return "", fmt.Errorf("SETUPDOMAIN must use https unless it points at loopback: %q", domain)
+	}
+
+	return domain, nil
 }
 
 // versionInstalled reports whether a version directory holds a finished install. A directory installed before the marker existed is still usable when its Studio executable is there
@@ -170,7 +202,12 @@ func InstallSetup(domain, version string) error {
 		return err
 	}
 
-	res, err := http.Get(fmt.Sprintf("%s/2013/%s", setupURL(domain), version))
+	baseURL, err := setupURL(domain)
+	if err != nil {
+		return err
+	}
+
+	res, err := setupClient.Get(fmt.Sprintf("%s/2013/%s", baseURL, version))
 	if err != nil {
 		return fmt.Errorf("get version from setup: %w", err)
 	}
@@ -181,10 +218,24 @@ func InstallSetup(domain, version string) error {
 		return fmt.Errorf("get version %s from setup: unexpected status %s", version, res.Status)
 	}
 
+	if res.ContentLength > maxSetupDownloadBytes {
+		return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
+	}
+
 	Log(c.InPurple("Get successful, downloading and extracting..."))
 
-	gz, err := gzip.NewReader(res.Body)
+	archive := &limitReader{
+		r: res.Body,
+		remaining: maxSetupDownloadBytes,
+		err: errSetupDownloadTooLarge,
+	}
+
+	gz, err := gzip.NewReader(archive)
 	if err != nil {
+		if archive.exceeded {
+			return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
+		}
+
 		return fmt.Errorf("create gzip reader: %w", err)
 	}
 
@@ -210,6 +261,10 @@ func InstallSetup(domain, version string) error {
 	defer os.RemoveAll(tempDir)
 
 	if err := extractVersion(gz, tempDir); err != nil {
+		if archive.exceeded {
+			return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
+		}
+
 		return err
 	}
 
@@ -236,7 +291,12 @@ func InstallSetup(domain, version string) error {
 
 // LoadFromSetup returns the 2013 client version the setup domain serves, installing it if it isn't here yet
 func LoadFromSetup(domain string) (string, error) {
-	res, err := http.Get(fmt.Sprintf("%s/2013/version", setupURL(domain)))
+	baseURL, err := setupURL(domain)
+	if err != nil {
+		return "", err
+	}
+
+	res, err := setupClient.Get(fmt.Sprintf("%s/2013/version", baseURL))
 	if err != nil {
 		return "", fmt.Errorf("get version from setup: %w", err)
 	}
@@ -248,9 +308,13 @@ func LoadFromSetup(domain string) (string, error) {
 	}
 
 	// a version name is at most 64 characters, so the limit leaves room for whitespace and still catches a wrong endpoint
-	verbytes, err := io.ReadAll(io.LimitReader(res.Body, 1024))
+	verbytes, err := io.ReadAll(io.LimitReader(res.Body, maxVersionResponseBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read version from response body: %w", err)
+	}
+
+	if len(verbytes) > maxVersionResponseBytes {
+		return "", fmt.Errorf("version response exceeds %d bytes", maxVersionResponseBytes)
 	}
 
 	ver := strings.TrimSpace(string(verbytes))
