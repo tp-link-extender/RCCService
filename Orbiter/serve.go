@@ -25,6 +25,47 @@ var (
 	rePresenceURL = regexp.MustCompile(`[a-z]+://[^"'\s]+/game/serverpresence\?ticket=[^"'\s]+`)
 )
 
+// luaQuote returns s as a Lua 5.1 double-quoted string literal, escaping backslashes, quotes and control bytes with Lua's own escapes and leaving UTF-8 bytes as they are, unlike strconv.Quote's Go-only \u and \x escapes
+func luaQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+
+	for i := range len(s) {
+		c := s[i]
+		switch c {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\a':
+			b.WriteString(`\a`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\v':
+			b.WriteString(`\v`)
+		default:
+			if c < 0x20 || c == 0x7f {
+				fmt.Fprintf(&b, `\%03d`, c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+	}
+
+	b.WriteByte('"')
+
+	return b.String()
+}
+
 // hostpingURL is where RCC scripts send a hosted place's statuses, with the run's ping token
 func hostpingURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
@@ -52,11 +93,11 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	var presenceLine string
 
 	if presenceURL := rePresenceURL.FindString(serve); presenceURL != "" {
-		presenceLine = fmt.Sprintf("pcall(function() Visit:SetPing(%q, 30) end)", presenceURL)
+		presenceLine = fmt.Sprintf("pcall(function() Visit:SetPing(%s, 30) end)", luaQuote(presenceURL))
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", strconv.Quote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken))
+	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken))
 
 	return replacer.Replace(rccHostScript)
 }

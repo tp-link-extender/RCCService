@@ -137,3 +137,43 @@ func TestHostScriptUsesTheLoopbackHostping(t *testing.T) {
 		t.Errorf("host script does not report to the loopback hostping route")
 	}
 }
+
+func TestLuaQuoteEscapesForLua51(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"https://example.com/map.rbxl", `"https://example.com/map.rbxl"`},
+		{"https://example.com/café/地図.rbxl", `"https://example.com/café/地図.rbxl"`},
+		{`a"b\c`, `"a\"b\\c"`},
+		{"line1\nline2\ttab\x00nul\x7fdel", `"line1\nline2\ttab\000nul\127del"`},
+	}
+
+	for _, tc := range cases {
+		got := luaQuote(tc.in)
+
+		if got != tc.want {
+			t.Errorf("luaQuote(%q) = %s, want %s", tc.in, got, tc.want)
+		}
+
+		if strings.Contains(got, `\u`) || strings.Contains(got, `\x`) {
+			t.Errorf("luaQuote(%q) used a Go-only escape: %s", tc.in, got)
+		}
+	}
+}
+
+func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
+	location := "https://example.com/café/ma\"p\n.rbxl"
+	script := hostScriptFor(config{
+		Domain: "mercs.dev",
+		MapLocation: location,
+		MapOverride: true,
+	}, serveLoadscript, 42, "tok")
+
+	if !strings.Contains(script, "game:Load("+luaQuote(location)+")") {
+		t.Errorf("host script does not carry the Lua-quoted map location:\n%s", script)
+	}
+
+	if strings.Contains(script, `\u00e9`) || strings.Contains(script, `\x`) {
+		t.Errorf("host script contains a Go-only escape for the map location:\n%s", script)
+	}
+}
