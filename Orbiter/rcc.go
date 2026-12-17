@@ -499,6 +499,19 @@ func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
 	return response, nil
 }
 
+// closeJobOn sends a CloseJob request to an instance, logging a refusal or failure. This RCC build only implements CloseJob (CloseJobEx doesn't exist on it)
+func (p *pool) closeJobOn(instance *rccInstance, id string) {
+	const method = "CloseJob"
+
+	body := strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id))
+
+	if response, err := p.postSOAP(instance.port, "http://roblox.com/"+method, body); errors.Is(err, errSOAPFault) {
+		Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
+	} else if err != nil {
+		Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
+	}
+}
+
 // CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
 func (p *pool) CloseJob(kind, id string) {
 	j := p.getJob(kind, id)
@@ -511,17 +524,8 @@ func (p *pool) CloseJob(kind, id string) {
 
 		instance := p.instanceOf(j)
 		if instance != nil {
-			// this RCC build only implements CloseJob (CloseJobEx doesn't exist on it)
-			const method = "CloseJob"
-
-			body := strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id))
-
 			// the job's slot is freed below whether the close lands or not
-			if response, err := p.postSOAP(instance.port, "http://roblox.com/"+method, body); errors.Is(err, errSOAPFault) {
-				Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
-			} else if err != nil {
-				Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
-			}
+			p.closeJobOn(instance, id)
 
 			instance.mu.Lock()
 			delete(instance.jobs, id)
@@ -837,6 +841,12 @@ func (p *pool) Submit(id, kind, soap string) error {
 	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
 	if err != nil {
 		return fail(err)
+	}
+
+	// a close during OpenJobEx removed the job from the pool while RCC still started it, so close the RCC job too
+	if p.getJob(kind, id) != j {
+		p.closeJobOn(instance, id)
+		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 
 	Log(c.InBlue(fmt.Sprintf("[submit] %s (%s) on instance port %d - RCC replied: %s", id, kind, instance.port, strings.TrimSpace(string(response)))))

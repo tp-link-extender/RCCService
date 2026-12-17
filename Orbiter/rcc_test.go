@@ -883,6 +883,73 @@ func TestSubmitRegistersJobOnInstance(t *testing.T) {
 	}
 }
 
+func TestSubmitClosedWhileStartingClosesStartedJob(t *testing.T) {
+	for _, kind := range []string{"host", "render"} {
+		t.Run(kind, func(t *testing.T) {
+			var (
+				mu sync.Mutex
+				events []string
+				closeCalls int
+			)
+			openStarted := make(chan struct{})
+			releaseOpen := make(chan struct{})
+			var openOnce sync.Once
+
+			p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+				switch call.action {
+				case "http://roblox.com/OpenJobEx":
+					mu.Lock()
+					events = append(events, "open")
+					mu.Unlock()
+					openOnce.Do(func() {
+						close(openStarted)
+					})
+					<-releaseOpen
+					mu.Lock()
+					events = append(events, "open-reply")
+					mu.Unlock()
+				case "http://roblox.com/CloseJob":
+					mu.Lock()
+					closeCalls++
+					events = append(events, "close")
+					mu.Unlock()
+				}
+
+				w.Write([]byte("ok"))
+			})
+			inst.kind = kind
+
+			submitErr := make(chan error, 1)
+			go func() {
+				submitErr <- p.Submit("job1", kind, "<soap/>")
+			}()
+
+			<-openStarted
+			p.CloseJob(kind, "job1")
+			close(releaseOpen)
+
+			if err := <-submitErr; err == nil || !strings.Contains(err.Error(), "closed before it started") {
+				t.Errorf("submit error = %v, want a closed-before-start error", err)
+			}
+
+			waitFor(t, "the orphan close after OpenJobEx replies", func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+
+				return closeCalls >= 2 && events[len(events)-2] == "open-reply" && events[len(events)-1] == "close"
+			})
+
+			if p.getJob(kind, "job1") != nil {
+				t.Errorf("a job closed during submit was left in the pool")
+			}
+
+			if len(inst.jobs) != 0 {
+				t.Errorf("a job closed during submit left %d slots on its instance", len(inst.jobs))
+			}
+		})
+	}
+}
+
 // waitFor polls cond until it holds, failing after a few seconds
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()

@@ -244,10 +244,10 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// a render keeps its slot and its token while it's still in progress
+	// a render keeps its slot and its token while it's still in progress; drop the token first, so a submit that notices the freed slot can't restore it
 	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
-		o.pool.freeRenderSlot(id)
 		o.dropPingToken(renderPingKey(id), r.PathValue("token"))
+		o.pool.freeRenderSlot(id)
 	}
 
 	if err := o.postRenderUpdate(id, payload); err != nil {
