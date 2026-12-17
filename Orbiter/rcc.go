@@ -78,6 +78,9 @@ const (
 
 	// RCC's SOAP replies are short envelopes, so anything near this is broken
 	maxSOAPResponseBytes = 1 << 20
+
+	// rccProbeTimeout bounds each startup probe of an RCC instance's SOAP port
+	rccProbeTimeout = 5 * time.Second
 )
 
 var (
@@ -89,6 +92,11 @@ var (
 
 	// rccSystemDLLs are likewise imported by RCCService.exe, but shipped only with the legacy DirectX runtime rather than in the RCCService folder, and often absent on a modern Windows install. They are checked in the system directories instead.
 	rccSystemDLLs = []string{"d3dx9_43.dll"}
+
+	// rccProbeClient is the client waitForRCC uses, with a timeout so a half-open SOAP port can't block the startup wait forever
+	rccProbeClient = &http.Client{
+		Timeout: rccProbeTimeout,
+	}
 )
 
 // checkDLL reports whether path is a DLL at all: present, and carrying the MZ header every Windows DLL starts with. A placeholder or truncated restore fails the header check instead of killing RCC at load time.
@@ -755,7 +763,7 @@ func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 // waitForRCC polls an instance's SOAP port until it responds
 func waitForRCC(port int) error {
 	for start := time.Now(); time.Since(start) < rccStartTimeout; time.Sleep(100 * time.Millisecond) {
-		if res, err := http.Get(fmt.Sprintf("http://localhost:%d", port)); err == nil {
+		if res, err := rccProbeClient.Get(fmt.Sprintf("http://localhost:%d", port)); err == nil {
 			res.Body.Close()
 			return nil
 		}
