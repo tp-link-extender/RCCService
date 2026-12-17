@@ -3,6 +3,16 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"crypto/sha3"
+	"crypto/x509"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -32,8 +42,14 @@ const (
 	// maxSetupDownloadBytes bounds the compressed setup download. The 2013 client is around 160 MB extracted, so 512 MiB leaves room for a compressed archive
 	maxSetupDownloadBytes = 512 << 20
 
-	// maxVersionResponseBytes bounds the setup domain's version name response, which is at most 64 characters plus whitespace
-	maxVersionResponseBytes = 1024
+	// maxManifestBytes bounds the signed setup manifest response
+	maxManifestBytes = 64 << 10
+
+	// setupAlgorithm is the archive hash algorithm named in setup manifests
+	setupAlgorithm = "sha3-256"
+
+	// setupClientYear is the client year Orbiter installs from the setup domain
+	setupClientYear = "2013"
 
 	// setupRequestTimeout bounds every setup HTTP request, including reading the downloaded archive
 	setupRequestTimeout = 10 * time.Minute
@@ -41,6 +57,66 @@ const (
 
 // versionPattern matches the client version names the setup domain serves, which double as directory names
 var versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// setupHashPattern matches a lowercase hex SHA3-256 digest
+var setupHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+//go:embed setup-public.pem
+var setupPublicKeyPEM []byte
+
+// setupPublicKey verifies setup manifests; tests replace it with an ephemeral key
+var setupPublicKey = mustParseSetupPublicKey(setupPublicKeyPEM)
+
+// setupManifest is the outer signed manifest file served at /manifest.json
+type setupManifest struct {
+	Payload string `json:"payload"`
+	Signature string `json:"signature"`
+}
+
+// setupPayload is the signed manifest payload
+type setupPayload struct {
+	Algorithm string `json:"algorithm"`
+	Years map[string]setupYear `json:"years"`
+}
+
+// setupYear describes one year's compressed client archive
+type setupYear struct {
+	Version string `json:"version"`
+	Size int64 `json:"size"`
+	Hash string `json:"hash"`
+}
+
+func parseSetupPublicKey(data []byte) (*ecdsa.PublicKey, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, errors.New("setup public key is not PEM encoded")
+	}
+
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse setup public key: %w", err)
+	}
+
+	key, ok := parsed.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, errors.New("setup public key is not an ECDSA public key")
+	}
+
+	if key.Curve != elliptic.P256() {
+		return nil, errors.New("setup public key must use the P-256 curve")
+	}
+
+	return key, nil
+}
+
+func mustParseSetupPublicKey(data []byte) *ecdsa.PublicKey {
+	key, err := parseSetupPublicKey(data)
+	if err != nil {
+		panic(err)
+	}
+
+	return key
+}
 
 // checkVersion refuses a version that isn't a plain name, so it can't escape the Versions directory
 func checkVersion(version string) error {
@@ -196,18 +272,107 @@ func versionInstalled(version string) bool {
 	return err == nil
 }
 
-// InstallSetup downloads and extracts a 2013 client version from the setup domain
-func InstallSetup(domain, version string) error {
-	if err := checkVersion(version); err != nil {
-		return err
+// verifySetupManifest verifies the ECDSA signature over the exact payload bytes and parses the payload
+func verifySetupManifest(data []byte, pub *ecdsa.PublicKey) (setupPayload, error) {
+	var manifest setupManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return setupPayload{}, fmt.Errorf("decode manifest: %w", err)
 	}
 
-	baseURL, err := setupURL(domain)
+	payloadBytes, err := base64.StdEncoding.DecodeString(manifest.Payload)
 	if err != nil {
-		return err
+		return setupPayload{}, fmt.Errorf("decode manifest payload: %w", err)
 	}
 
-	res, err := setupClient.Get(fmt.Sprintf("%s/2013/%s", baseURL, version))
+	signature, err := base64.StdEncoding.DecodeString(manifest.Signature)
+	if err != nil {
+		return setupPayload{}, fmt.Errorf("decode manifest signature: %w", err)
+	}
+
+	digest := sha256.Sum256(payloadBytes)
+	if !ecdsa.VerifyASN1(pub, digest[:], signature) {
+		return setupPayload{}, errors.New("invalid setup manifest signature")
+	}
+
+	var payload setupPayload
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		return setupPayload{}, fmt.Errorf("decode manifest payload JSON: %w", err)
+	}
+
+	if payload.Algorithm != setupAlgorithm {
+		return setupPayload{}, fmt.Errorf("unsupported setup manifest algorithm %q", payload.Algorithm)
+	}
+
+	return payload, nil
+}
+
+// fetchSetupManifest downloads and verifies the signed manifest from the setup domain
+func fetchSetupManifest(baseURL string, pub *ecdsa.PublicKey) (setupPayload, error) {
+	res, err := setupClient.Get(fmt.Sprintf("%s/manifest.json", baseURL))
+	if err != nil {
+		return setupPayload{}, fmt.Errorf("get manifest from setup: %w", err)
+	}
+
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return setupPayload{}, fmt.Errorf("get manifest from setup: unexpected status %s", res.Status)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxManifestBytes+1))
+	if err != nil {
+		return setupPayload{}, fmt.Errorf("read setup manifest: %w", err)
+	}
+
+	if len(body) > maxManifestBytes {
+		return setupPayload{}, fmt.Errorf("setup manifest response exceeds %d bytes", maxManifestBytes)
+	}
+
+	payload, err := verifySetupManifest(body, pub)
+	if err != nil {
+		return setupPayload{}, fmt.Errorf("verify setup manifest: %w", err)
+	}
+
+	return payload, nil
+}
+
+// setupYearEntry validates a manifest year entry and returns it
+func setupYearEntry(payload setupPayload, year string) (setupYear, error) {
+	entry, ok := payload.Years[year]
+	if !ok {
+		return setupYear{}, fmt.Errorf("setup manifest has no %s entry", year)
+	}
+
+	if err := checkVersion(entry.Version); err != nil {
+		return setupYear{}, err
+	}
+
+	if entry.Size <= 0 {
+		return setupYear{}, fmt.Errorf("setup manifest size for %s must be positive", year)
+	}
+
+	if entry.Size > maxSetupDownloadBytes {
+		return setupYear{}, fmt.Errorf("setup manifest size for %s exceeds %d bytes: %w", year, maxSetupDownloadBytes, errSetupDownloadTooLarge)
+	}
+
+	if !setupHashPattern.MatchString(entry.Hash) {
+		return setupYear{}, fmt.Errorf("setup manifest hash for %s is not 64 lowercase hex characters", year)
+	}
+
+	return entry, nil
+}
+
+// installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it
+func installSetupEntry(baseURL string, entry setupYear) error {
+	version := entry.Version
+	versionDir := versionPathStart + version
+
+	// a finished install is never replaced; an unfinished one from an interrupted download is
+	if versionInstalled(version) {
+		return fmt.Errorf("client version %s is already installed", version)
+	}
+
+	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s", baseURL, setupClientYear, version))
 	if err != nil {
 		return fmt.Errorf("get version from setup: %w", err)
 	}
@@ -224,36 +389,68 @@ func InstallSetup(domain, version string) error {
 
 	Log(c.InPurple("Get successful, downloading and extracting..."))
 
+	versionsDir := filepath.Dir(versionDir)
+	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
+		return fmt.Errorf("create versions directory: %w", err)
+	}
+
+	archiveFile, err := os.CreateTemp(versionsDir, ".setup-archive-*")
+	if err != nil {
+		return fmt.Errorf("create temporary archive file: %w", err)
+	}
+
+	archivePath := archiveFile.Name()
+	defer os.Remove(archivePath)
+
 	archive := &limitReader{
 		r: res.Body,
 		remaining: maxSetupDownloadBytes,
 		err: errSetupDownloadTooLarge,
 	}
 
-	gz, err := gzip.NewReader(archive)
+	hasher := sha3.New256()
+
+	written, err := io.Copy(io.MultiWriter(archiveFile, hasher), archive)
 	if err != nil {
+		archiveFile.Close()
+
 		if archive.exceeded {
 			return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
 		}
+
+		return fmt.Errorf("read setup archive: %w", err)
+	}
+
+	if written != entry.Size {
+		archiveFile.Close()
+
+		return fmt.Errorf("setup archive size %d does not match manifest size %d", written, entry.Size)
+	}
+
+	if hex.EncodeToString(hasher.Sum(nil)) != entry.Hash {
+		archiveFile.Close()
+
+		return errors.New("setup archive hash does not match manifest hash")
+	}
+
+	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
+		archiveFile.Close()
+
+		return fmt.Errorf("rewind setup archive: %w", err)
+	}
+
+	gz, err := gzip.NewReader(archiveFile)
+	if err != nil {
+		archiveFile.Close()
 
 		return fmt.Errorf("create gzip reader: %w", err)
 	}
 
 	defer gz.Close()
-
-	versionDir := versionPathStart + version
-
-	// a finished install is never replaced; an unfinished one from an interrupted download is
-	if _, err := os.Stat(versionDir); err == nil && versionInstalled(version) {
-		return fmt.Errorf("client version %s is already installed", version)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(versionDir), 0o755); err != nil {
-		return fmt.Errorf("create versions directory: %w", err)
-	}
+	defer archiveFile.Close()
 
 	// extract next to the final location, then rename, so a failed download never leaves a directory that looks installed
-	tempDir, err := os.MkdirTemp(filepath.Dir(versionDir), filepath.Base(versionDir)+".tmp-")
+	tempDir, err := os.MkdirTemp(versionsDir, filepath.Base(versionDir)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("create temporary version directory: %w", err)
 	}
@@ -261,10 +458,6 @@ func InstallSetup(domain, version string) error {
 	defer os.RemoveAll(tempDir)
 
 	if err := extractVersion(gz, tempDir); err != nil {
-		if archive.exceeded {
-			return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
-		}
-
 		return err
 	}
 
@@ -289,43 +482,56 @@ func InstallSetup(domain, version string) error {
 	return nil
 }
 
-// LoadFromSetup returns the 2013 client version the setup domain serves, installing it if it isn't here yet
+// InstallSetup downloads and extracts a 2013 client version from the setup domain after checking it against the signed manifest
+func InstallSetup(domain, version string) error {
+	if err := checkVersion(version); err != nil {
+		return err
+	}
+
+	baseURL, err := setupURL(domain)
+	if err != nil {
+		return err
+	}
+
+	payload, err := fetchSetupManifest(baseURL, setupPublicKey)
+	if err != nil {
+		return err
+	}
+
+	entry, err := setupYearEntry(payload, setupClientYear)
+	if err != nil {
+		return err
+	}
+
+	if entry.Version != version {
+		return fmt.Errorf("setup manifest version %q does not match requested version %q", entry.Version, version)
+	}
+
+	return installSetupEntry(baseURL, entry)
+}
+
+// LoadFromSetup returns the 2013 client version the signed setup manifest serves, installing it if it isn't here yet
 func LoadFromSetup(domain string) (string, error) {
 	baseURL, err := setupURL(domain)
 	if err != nil {
 		return "", err
 	}
 
-	res, err := setupClient.Get(fmt.Sprintf("%s/2013/version", baseURL))
+	payload, err := fetchSetupManifest(baseURL, setupPublicKey)
 	if err != nil {
-		return "", fmt.Errorf("get version from setup: %w", err)
-	}
-
-	defer res.Body.Close()
-
-	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("get version from setup: unexpected status %s", res.Status)
-	}
-
-	// a version name is at most 64 characters, so the limit leaves room for whitespace and still catches a wrong endpoint
-	verbytes, err := io.ReadAll(io.LimitReader(res.Body, maxVersionResponseBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read version from response body: %w", err)
-	}
-
-	if len(verbytes) > maxVersionResponseBytes {
-		return "", fmt.Errorf("version response exceeds %d bytes", maxVersionResponseBytes)
-	}
-
-	ver := strings.TrimSpace(string(verbytes))
-
-	if err := checkVersion(ver); err != nil {
 		return "", err
 	}
 
+	entry, err := setupYearEntry(payload, setupClientYear)
+	if err != nil {
+		return "", err
+	}
+
+	ver := entry.Version
+
 	if !versionInstalled(ver) {
 		Log(c.InPurple(fmt.Sprintf("Version %s not found, downloading from %s...", ver, domain)))
-		return ver, InstallSetup(domain, ver)
+		return ver, installSetupEntry(baseURL, entry)
 	}
 
 	Log(c.InGreen(fmt.Sprintf("Version %s already exists, skipping download", ver)))
