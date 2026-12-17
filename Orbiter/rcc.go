@@ -75,6 +75,9 @@ const (
 
 	// lease renewal is sent with this much time left before a job expires
 	renewAt = 2
+
+	// RCC's SOAP replies are short envelopes, so anything near this is broken
+	maxSOAPResponseBytes = 1 << 20
 )
 
 var (
@@ -450,11 +453,20 @@ func (i *rccInstance) trackPid() bool {
 	return false
 }
 
-// readAndCloseBody reads an HTTP response body and closes it
-func readAndCloseBody(body io.ReadCloser) ([]byte, error) {
+// readAndCloseBody reads an HTTP response body, refusing one over limit bytes, and closes it
+func readAndCloseBody(body io.ReadCloser, limit int64) ([]byte, error) {
 	defer body.Close()
 
-	return io.ReadAll(body)
+	b, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("response is over %d bytes", limit)
+	}
+
+	return b, nil
 }
 
 // postSOAP sends a SOAP body to an instance and returns its response. On a fault the response is still returned, alongside an error wrapping errSOAPFault.
@@ -469,7 +481,7 @@ func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
 		return nil, fmt.Errorf("send request to RCCService: %w", err)
 	}
 
-	response, err := readAndCloseBody(res.Body)
+	response, err := readAndCloseBody(res.Body, maxSOAPResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read RCCService response: %w", err)
 	}

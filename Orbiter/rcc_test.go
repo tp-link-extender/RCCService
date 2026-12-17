@@ -299,7 +299,7 @@ func TestReadAndCloseBody(t *testing.T) {
 		Reader: strings.NewReader("response body"),
 	}
 
-	got, err := readAndCloseBody(body)
+	got, err := readAndCloseBody(body, int64(len("response body")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +310,14 @@ func TestReadAndCloseBody(t *testing.T) {
 
 	if !body.closed {
 		t.Error("body was not closed")
+	}
+
+	big := &testReadCloser{
+		Reader: strings.NewReader("response body"),
+	}
+
+	if _, err := readAndCloseBody(big, 4); err == nil || !big.closed {
+		t.Errorf("an oversized body was accepted (err %v) or left open", err)
 	}
 }
 

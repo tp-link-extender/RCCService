@@ -188,7 +188,8 @@ func LoadFromSetup(domain string) (string, error) {
 		return "", fmt.Errorf("get version from setup: unexpected status %s", res.Status)
 	}
 
-	verbytes, err := io.ReadAll(res.Body)
+	// a version name is at most 64 characters, so the limit leaves room for whitespace and still catches a wrong endpoint
+	verbytes, err := io.ReadAll(io.LimitReader(res.Body, 1024))
 	if err != nil {
 		return "", fmt.Errorf("read version from response body: %w", err)
 	}
