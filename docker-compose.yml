@@ -5,5 +5,5 @@ services:
     rcc:
         build: .
         ports:
-            - 64989:64989
+            - 127.0.0.1:64989:64989
         restart: unless-stopped
