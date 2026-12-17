@@ -100,6 +100,48 @@ func TestExtractVersionEntries(t *testing.T) {
 	}
 }
 
+func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
+	build := func(t *testing.T, names ...string) *bytes.Buffer {
+		t.Helper()
+
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+
+		for _, name := range names {
+			if err := tw.WriteHeader(&tar.Header{
+				Name: name,
+				Typeflag: tar.TypeReg,
+				Mode: 0o644,
+				Size: 4,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := tw.Write([]byte("body")); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		return &buf
+	}
+
+	if err := extractVersionLimited(build(t, "file.txt"), t.TempDir(), 100, 10); err == nil || !strings.Contains(err.Error(), "exceeds 100 bytes") {
+		t.Errorf("byte-limited extraction = %v, want an exceeded bytes error", err)
+	}
+
+	if err := extractVersionLimited(build(t, "a", "b", "c"), t.TempDir(), 4096, 2); err == nil || !strings.Contains(err.Error(), "more than 2 entries") {
+		t.Errorf("entry-limited extraction = %v, want a too many entries error", err)
+	}
+
+	if err := extractVersionLimited(build(t, "a", "b"), t.TempDir(), 4096, 2); err != nil {
+		t.Errorf("extraction within both limits failed: %v", err)
+	}
+}
+
 func TestInstallSetupRejectsANonNameVersion(t *testing.T) {
 	t.Chdir(t.TempDir())
 

@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,12 @@ const (
 
 	// setupCompleteMarker is written last, so a directory left behind by an interrupted download isn't mistaken for a finished install
 	setupCompleteMarker = ".setup-complete"
+
+	// maxExtractBytes bounds the decompressed tar stream, so a gzip bomb or runaway setup download can't fill the disk. The 2013 client is around 160 MB, so 2 GiB leaves room for growth without letting a stream run unbounded
+	maxExtractBytes = 2 << 30
+
+	// maxExtractEntries bounds how many tar entries a version archive may hold. The 2013 client has under 1000 entries
+	maxExtractEntries = 10_000
 )
 
 // versionPattern matches the client version names the setup domain serves, which double as directory names
@@ -33,8 +40,35 @@ func checkVersion(version string) error {
 	return nil
 }
 
-// extractVersion writes a tar stream's contents into dir, which is rooted so entries such as ../x can't write outside it
-func extractVersion(r io.Reader, dir string) error {
+// errExtractTooLarge marks a tar stream that read past the extraction byte limit
+var errExtractTooLarge = errors.New("version archive exceeds the extraction byte limit")
+
+// extractLimitReader reads at most remaining bytes and reports an error rather than EOF once the stream goes past them, so a truncated archive can't look complete
+type extractLimitReader struct {
+	r io.Reader
+	remaining int64
+	exceeded bool
+}
+
+func (l *extractLimitReader) Read(p []byte) (int, error) {
+	if int64(len(p)) > l.remaining+1 {
+		p = p[:l.remaining+1]
+	}
+
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+
+	if l.remaining < 0 {
+		l.exceeded = true
+
+		return 0, errExtractTooLarge
+	}
+
+	return n, err
+}
+
+// extractVersionLimited writes a tar stream's contents into dir, which is rooted so entries such as ../x can't write outside it, with explicit limits on the tar stream's total bytes and entry count
+func extractVersionLimited(r io.Reader, dir string, maxBytes int64, maxEntries int) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open version directory: %w", err)
@@ -42,14 +76,29 @@ func extractVersion(r io.Reader, dir string) error {
 
 	defer root.Close()
 
-	for tr := tar.NewReader(r); ; {
+	limited := &extractLimitReader{
+		r: r,
+		remaining: maxBytes,
+	}
+	entries := 0
+
+	for tr := tar.NewReader(limited); ; {
 		header, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 
 		if err != nil {
+			if limited.exceeded {
+				return fmt.Errorf("version archive exceeds %d bytes: %w", maxBytes, errExtractTooLarge)
+			}
+
 			return fmt.Errorf("read tar header: %w", err)
+		}
+
+		entries++
+		if entries > maxEntries {
+			return fmt.Errorf("version archive has more than %d entries", maxEntries)
 		}
 
 		switch name := filepath.FromSlash(header.Name); header.Typeflag {
@@ -65,6 +114,11 @@ func extractVersion(r io.Reader, dir string) error {
 
 			if _, err := io.Copy(f, tr); err != nil {
 				f.Close()
+
+				if limited.exceeded {
+					return fmt.Errorf("version archive exceeds %d bytes: %w", maxBytes, errExtractTooLarge)
+				}
+
 				return fmt.Errorf("write file: %w", err)
 			}
 
@@ -81,6 +135,11 @@ func extractVersion(r io.Reader, dir string) error {
 	}
 
 	return nil
+}
+
+// extractVersion writes a tar stream's contents into dir within the archive byte and entry limits
+func extractVersion(r io.Reader, dir string) error {
+	return extractVersionLimited(r, dir, maxExtractBytes, maxExtractEntries)
 }
 
 // setupURL returns an absolute setup domain; a domain with a scheme, such as http://localhost:63488 for dev, is used as it is
