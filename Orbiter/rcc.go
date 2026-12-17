@@ -676,7 +676,7 @@ func spawnDetached(i *rccInstance) error {
 		return err
 	}
 
-	cmd := exec.Command("cmd", "/C", "start", "RCCService "+strconv.Itoa(i.port), absExe, "-Console", strconv.Itoa(i.port))
+	cmd := childExec("cmd", "/C", "start", "RCCService "+strconv.Itoa(i.port), absExe, "-Console", strconv.Itoa(i.port))
 	cmd.Dir = filepath.Dir(absExe)
 
 	// returns once cmd.exe has launched RCC; RCC keeps running on its own
@@ -721,7 +721,7 @@ func (p *pool) run(i *rccInstance) {
 			}
 		default:
 			argv := rccArgv(i.exe, i.port)
-			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd := childExec(argv[0], argv[1:]...)
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
 

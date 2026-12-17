@@ -459,7 +459,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 
 	argv := studioArgv(exePath, serveFile)
 
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := childExec(argv[0], argv[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
