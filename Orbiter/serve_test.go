@@ -177,3 +177,20 @@ func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
 		t.Errorf("host script contains a Go-only escape for the map location:\n%s", script)
 	}
 }
+
+func TestHostScriptRejectsUnsafeBaseURLFromServe(t *testing.T) {
+	injected := `local url = "http://" .. "evil.example.com; os.execute('x')"
+Visit:SetPing("https://www.mercs.dev/game/serverpresence?ticket=abc123", 30)`
+
+	script := hostScriptFor(config{
+		Domain: "mercs.dev",
+	}, injected, 42, "tok")
+
+	if strings.Contains(script, "evil.example.com") || strings.Contains(script, "os.execute") {
+		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
+	}
+
+	if !strings.Contains(script, `"http://mercs.dev/asset/?id=42"`) {
+		t.Errorf("host script did not fall back to the configured domain:\n%s", script)
+	}
+}

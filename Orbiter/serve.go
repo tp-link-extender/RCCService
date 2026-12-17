@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -23,6 +24,7 @@ type serveScript struct {
 var (
 	reBaseURL = regexp.MustCompile(`local url = "http://" \.\. "([^"]+)"`) // the serve loadscript sets this up with the Site's DomainInsecure
 	rePresenceURL = regexp.MustCompile(`[a-z]+://[^"'\s]+/game/serverpresence\?ticket=[^"'\s]+`)
+	hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
 
 // luaQuote returns s as a Lua 5.1 double-quoted string literal, escaping backslashes, quotes and control bytes with Lua's own escapes and leaving UTF-8 bytes as they are, unlike strconv.Quote's Go-only \u and \x escapes
@@ -66,6 +68,34 @@ func luaQuote(s string) string {
 	return b.String()
 }
 
+// isSafeHostPort reports whether s is a plain hostname or IP literal, with an optional numeric port, safe to insert into Lua
+func isSafeHostPort(s string) bool {
+	host := s
+
+	if strings.Contains(s, ":") {
+		var (
+			portStr string
+			err error
+		)
+
+		host, portStr, err = net.SplitHostPort(s)
+		if err != nil {
+			return false
+		}
+
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return false
+		}
+	}
+
+	if net.ParseIP(host) != nil {
+		return true
+	}
+
+	return hostnamePattern.MatchString(host)
+}
+
 // hostpingURL is where RCC scripts send a hosted place's statuses, with the run's ping token
 func hostpingURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
@@ -75,7 +105,7 @@ func hostpingURL(id int, token string) string {
 func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	baseURL := cfg.Domain
 
-	if m := reBaseURL.FindStringSubmatch(serve); m != nil {
+	if m := reBaseURL.FindStringSubmatch(serve); m != nil && isSafeHostPort(m[1]) {
 		baseURL = m[1]
 	}
 
