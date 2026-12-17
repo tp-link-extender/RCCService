@@ -659,6 +659,9 @@ func (p *pool) run(i *rccInstance) {
 
 		alive := i.alive
 
+		// a restarted process has to open its SOAP port again before submits can reach it
+		i.started = false
+
 		// if the process stopped, all of its jobs died with it: free them up (renders can be re-requested by the Site, and hosts are culled by the gameserver trackers)
 		lost := make([]*job, 0, len(i.jobs))
 
