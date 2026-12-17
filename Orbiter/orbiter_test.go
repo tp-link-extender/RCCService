@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -684,5 +685,25 @@ func TestRenderPingTokenIsAddedAndRequired(t *testing.T) {
 	got, ok := withRenderPingToken(script, "12", "tok")
 	if !ok || got != `Render("http://127.0.0.1:64990/ping/12/tok")` {
 		t.Errorf("withRenderPingToken = %q, %v", got, ok)
+	}
+}
+
+func TestStreamStopsWaitingWhenTheClientLeaves(t *testing.T) {
+	o := testOrbiter(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/404", nil)
+	done := make(chan struct{})
+
+	go func() {
+		o.publicMux().ServeHTTP(httptest.NewRecorder(), req)
+		close(done)
+	}()
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the stream kept waiting for a server after its client left")
 	}
 }

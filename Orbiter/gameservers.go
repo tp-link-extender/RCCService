@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -643,8 +644,8 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// waitForServer returns the server registered for id, waiting up to timeout for one
-func (o *orbiter) waitForServer(id int, timeout time.Duration) *gameserver {
+// waitForServer returns the server registered for id, waiting up to timeout for one, or until ctx ends
+func (o *orbiter) waitForServer(ctx context.Context, id int, timeout time.Duration) *gameserver {
 	for deadline := time.After(timeout); ; {
 		server, added := o.gameserverByID(id)
 		if server != nil {
@@ -654,6 +655,8 @@ func (o *orbiter) waitForServer(id int, timeout time.Duration) *gameserver {
 		select {
 		case <-added:
 		case <-deadline:
+			return nil
+		case <-ctx.Done():
 			return nil
 		}
 	}
@@ -681,7 +684,7 @@ func (o *orbiter) hostPingRoute(w http.ResponseWriter, r *http.Request) {
 	Log(c.InGreen(fmt.Sprintf("Host job %d pinged: %s", id, data[0])))
 
 	// a status can beat its server's registration, so it waits briefly, or is kept for later
-	server := o.waitForServer(id, serverWait)
+	server := o.waitForServer(r.Context(), id, serverWait)
 	if server == nil {
 		if server = o.deferOrGet(id, data); server == nil {
 			Log(c.InYellow(fmt.Sprintf("[hoststatus] %d server not yet tracked, deferring status: %s", id, data[0])))
@@ -707,7 +710,7 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 
 	Log(fmt.Sprintf("[stream] %d request received", id))
 
-	server := o.waitForServer(id, streamWait)
+	server := o.waitForServer(r.Context(), id, streamWait)
 	if server == nil {
 		writeError(w, http.StatusNotFound, "gameserver not found for this ID")
 		return
