@@ -31,6 +31,7 @@ type (
 		cmd *exec.Cmd // studio only
 		stopFn func() error
 		serveToken string // studio only, the token its serve script is fetched with
+		serveScriptFile string // studio only, the private temp file its -script argument loads
 
 		done chan struct{} // closed once the server has been stopped
 		stopOnce sync.Once
@@ -137,6 +138,17 @@ func (s *gameserver) status() Status {
 	return s.state
 }
 
+// removeServeFile deletes a Studio serve script file, logging any failure other than the file already being gone
+func removeServeFile(path string) {
+	if path == "" {
+		return
+	}
+
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		Log(c.InRed("Failed to remove Studio serve script file: " + err.Error()))
+	}
+}
+
 // stop closes the server: its state moves to Closed, then the process or job, and the relay are shut down. Calling it again does nothing
 func (s *gameserver) stop() {
 	if !s.setStatus(Closed) {
@@ -153,6 +165,8 @@ func (s *gameserver) stop() {
 		if s.cmd != nil && s.cmd.Process != nil {
 			s.cmd.Process.Kill()
 		}
+
+		removeServeFile(s.serveScriptFile)
 
 		s.relay.close()
 		close(s.done)
@@ -353,6 +367,61 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	return server, nil
 }
 
+// studioScriptArg wraps a script location in the Lua dofile call Studio's -script argument runs
+func studioScriptArg(location string) string {
+	return fmt.Sprintf("dofile(%s)", luaQuote(location))
+}
+
+// studioServeScript is the Lua snippet that fetches a place's serve script from the loopback server with its token
+func studioServeScript(id int, token string) string {
+	return studioScriptArg(fmt.Sprintf("http://127.0.0.1:%d/serve/%d?t=%s", loopbackPort, id, token))
+}
+
+// studioArgv builds Studio's command line, loading its script through a private file so the serve token stays out of argv
+func studioArgv(exePath, serveFile string) []string {
+	argv := []string{exePath, "-script", studioScriptArg(serveFile)}
+
+	if runtime.GOOS != "windows" {
+		argv = append([]string{"wine"}, argv...)
+	}
+
+	return argv
+}
+
+// writeStudioServeFile writes a Lua snippet to a private 0600 temp file in dir and returns its path
+func writeStudioServeFile(dir, script string) (string, error) {
+	f, err := os.CreateTemp(dir, "studio-serve-*.lua")
+	if err != nil {
+		return "", fmt.Errorf("create serve script file: %w", err)
+	}
+
+	path := f.Name()
+
+	if runtime.GOOS != "windows" {
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			os.Remove(path)
+
+			return "", fmt.Errorf("secure serve script file: %w", err)
+		}
+	}
+
+	if _, err := io.WriteString(f, script); err != nil {
+		f.Close()
+		os.Remove(path)
+
+		return "", fmt.Errorf("write serve script file: %w", err)
+	}
+
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+
+		return "", fmt.Errorf("close serve script file: %w", err)
+	}
+
+	return path, nil
+}
+
 // newStudioServer starts a 2013 Studio process with the place's serve script
 func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	exePath := fmt.Sprintf("%s%s/%s", versionPathStart, o.version, exeName)
@@ -379,21 +448,23 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	argv := []string{
-		exePath,
-		"-script",
-		fmt.Sprintf(`dofile("http://127.0.0.1:%d/serve/%d?t=%s")`, loopbackPort, id, token),
+	// the file lives in the working directory so its relative path resolves in Studio under Wine too, where Unix absolute temp paths may not map
+	serveFile, err := writeStudioServeFile(".", studioServeScript(id, token))
+	if err != nil {
+		o.removeServeScript(id, token)
+		relay.close()
+
+		return nil, fmt.Errorf("write Studio serve script file: %w", err)
 	}
 
-	if runtime.GOOS != "windows" {
-		argv = append([]string{"wine"}, argv...)
-	}
+	argv := studioArgv(exePath, serveFile)
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
+		removeServeFile(serveFile)
 		o.removeServeScript(id, token)
 		relay.close()
 
@@ -404,6 +475,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	server.cmd = cmd
 	server.pid = cmd.Process.Pid
 	server.serveToken = token
+	server.serveScriptFile = serveFile
 
 	return server, nil
 }
