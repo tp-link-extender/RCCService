@@ -447,6 +447,30 @@ func (o *orbiter) removeServer(id int, s *gameserver) {
 	}
 }
 
+// portConflict returns another running or starting place id whose gameserver port collides with id's, if any
+func (o *orbiter) portConflict(id int) (int, bool) {
+	port := idToPort(id)
+
+	o.gsMu.Lock()
+
+	defer o.gsMu.Unlock()
+
+	for other := range o.starting {
+		if other != id && idToPort(other) == port {
+			return other, true
+		}
+	}
+
+	for other, s := range o.servers {
+		if other != id && s.status() != Closed && idToPort(other) == port {
+			return other, true
+		}
+	}
+
+	return 0, false
+}
+
+// reserveStart claims the start of a place. It reports false when the place is already running or starting
 // reserveStart claims the start of a place. It reports false when the place is already running or starting
 func (o *orbiter) reserveStart(id int) bool {
 	o.gsMu.Lock()
@@ -617,6 +641,13 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	Log(fmt.Sprintf("[start] %d request received (%s)", id, engine))
+
+	if other, conflict := o.portConflict(id); conflict {
+		Log(c.InRed(fmt.Sprintf("[start] %d shares port %d with gameserver %d", id, idToPort(id), other)))
+		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver id %d shares port %d with gameserver %d", id, idToPort(id), other))
+
+		return
+	}
 
 	if !o.reserveStart(id) {
 		Log(fmt.Sprintf("[start] %d already running or starting", id))

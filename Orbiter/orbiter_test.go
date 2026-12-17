@@ -579,6 +579,29 @@ func TestStartRunningGameserverIsAccepted(t *testing.T) {
 	}
 }
 
+func TestStartRejectsPortCollidingGameserver(t *testing.T) {
+	o := testOrbiter(t)
+	running := newGameserver(5, engineRCC, &udpRelay{})
+
+	running.setStatus(Running)
+	o.registerServer(5, running)
+
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/25005?engine=studio", testKey); rec.Code != http.StatusConflict {
+		t.Fatalf("PUT for a port-colliding id = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if _, exists := o.servers[25005]; exists {
+		t.Errorf("a port-colliding start registered a gameserver")
+	}
+
+	o2 := testOrbiter(t)
+	o2.reserveStart(7)
+
+	if rec := serve(o2.privateMux(), "PUT", "/gameserver/25007?engine=studio", testKey); rec.Code != http.StatusConflict {
+		t.Fatalf("PUT colliding with a starting id = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestStreamRouteEmitsUntilRunning(t *testing.T) {
 	o := testOrbiter(t)
 	s := newGameserver(11, engineRCC, &udpRelay{})
