@@ -30,6 +30,14 @@ func Log(txt string) {
 	fmt.Println(time.Now().Format(logTimeFormat), txt)
 }
 
+// fatalCleanup runs before Fatal exits, so spawned RCC instances don't outlive the Orbiter
+var fatalCleanup func()
+
+// setFatalCleanup registers the cleanup Fatal runs before exiting
+func setFatalCleanup(cleanup func()) {
+	fatalCleanup = cleanup
+}
+
 // so that I don't have to write this every time
 func Fatal(err error, txt string) {
 	if err == nil {
@@ -38,6 +46,11 @@ func Fatal(err error, txt string) {
 
 	fmt.Println(err)
 	Log(c.InRed(txt))
+
+	if fatalCleanup != nil {
+		fatalCleanup()
+	}
+
 	os.Exit(1)
 }
 

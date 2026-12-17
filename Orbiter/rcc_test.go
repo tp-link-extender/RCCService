@@ -950,6 +950,46 @@ func TestSubmitClosedWhileStartingClosesStartedJob(t *testing.T) {
 	}
 }
 
+func TestPoolShutdownKillsChildInstances(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix sleep child process")
+	}
+
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start sleep: %v", err)
+	}
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- cmd.Wait()
+	}()
+
+	inst := testInstance(64989, "render", true, 0)
+	inst.child = cmd
+
+	p := &pool{
+		jobs: map[string]*job{},
+		instances: []*rccInstance{inst},
+		reserved: map[int]struct{}{64989: {}},
+		stop: make(chan struct{}),
+	}
+
+	p.shutdown()
+	p.shutdown()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown left the child process running")
+	}
+
+	if inst.alive {
+		t.Errorf("shutdown left the instance alive")
+	}
+}
+
 // waitFor polls cond until it holds, failing after a few seconds
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()

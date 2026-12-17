@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	c "github.com/TwiN/go-color"
@@ -77,6 +79,18 @@ func main() {
 	Fatal(err, c.InRed("Failed to load necessary gameserver files from Setup domain."))
 
 	o := newOrbiter(cfg, ver)
+
+	setFatalCleanup(o.pool.shutdown)
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		sig := <-signals
+		Log(c.InYellow("Received " + sig.String() + ", shutting down RCC instances..."))
+		o.pool.shutdown()
+		os.Exit(0)
+	}()
 
 	// bind both internal listeners before spawning RCC instances, so a bind failure doesn't leave orphaned instances behind
 	loopback, err := net.Listen("tcp", loopbackAddr)

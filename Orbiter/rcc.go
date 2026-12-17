@@ -49,6 +49,8 @@ type (
 		jobs map[string]*job
 		instances []*rccInstance
 		reserved map[int]struct{}
+		stop chan struct{}
+		shutdownOnce sync.Once
 	}
 
 	job struct {
@@ -206,6 +208,7 @@ func newPool(cfg config, reserved ...int) *pool {
 		},
 		jobs: make(map[string]*job),
 		reserved: make(map[int]struct{}),
+		stop: make(chan struct{}),
 	}
 
 	for _, port := range reserved {
@@ -213,6 +216,57 @@ func newPool(cfg config, reserved ...int) *pool {
 	}
 
 	return p
+}
+
+// stopped reports whether the pool has begun shutting down
+func (p *pool) stopped() bool {
+	if p.stop == nil {
+		return false
+	}
+
+	select {
+	case <-p.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
+func (p *pool) sleep(d time.Duration) bool {
+	if p.stop == nil {
+		time.Sleep(d)
+
+		return true
+	}
+
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
+	select {
+	case <-p.stop:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// shutdown stops every RCC instance in the pool and prevents new ones from spawning
+func (p *pool) shutdown() {
+	p.shutdownOnce.Do(func() {
+		p.mu.Lock()
+
+		if p.stop != nil {
+			close(p.stop)
+		}
+		instances := slices.Clone(p.instances)
+
+		p.mu.Unlock()
+
+		for _, instance := range instances {
+			instance.kill()
+		}
+	})
 }
 
 // newSOAPRequest builds a SOAP POST with the headers RCCService expects
@@ -632,13 +686,19 @@ func spawnDetached(i *rccInstance) error {
 // run keeps an instance's process alive until the instance is told to die
 func (p *pool) run(i *rccInstance) {
 	for {
+		if p.stopped() {
+			return
+		}
+
 		Log(c.InYellow(fmt.Sprintf("Starting RCCService instance on port %d from %s", i.port, i.exe)))
 
 		switch p.spawnMode {
 		case modeDetached:
 			if err := spawnDetached(i); err != nil {
 				Log(c.InRed(fmt.Sprintf("Failed to spawn RCCService on port %d: %s", i.port, err.Error())))
-				time.Sleep(10 * time.Second)
+				if !p.sleep(10 * time.Second) {
+					return
+				}
 
 				continue
 			}
@@ -648,8 +708,16 @@ func (p *pool) run(i *rccInstance) {
 				Log(c.InRed(fmt.Sprintf("RCCService did not start on port %d: no process running %s -Console %d appeared", i.port, i.exe, i.port)))
 			}
 
+			if p.stopped() {
+				i.kill()
+
+				return
+			}
+
 			for spawnAlive(i) {
-				time.Sleep(3 * time.Second)
+				if !p.sleep(3 * time.Second) {
+					return
+				}
 			}
 		default:
 			argv := rccArgv(i.exe, i.port)
@@ -664,12 +732,23 @@ func (p *pool) run(i *rccInstance) {
 
 			i.mu.Lock()
 
-			i.child = cmd
+			if !i.alive || p.stopped() {
+				i.mu.Unlock()
 
-			i.mu.Unlock()
+				return
+			}
 
-			if err := cmd.Run(); err != nil {
+			// Start under the instance lock, so a concurrent shutdown can never miss the process between setting child and it starting
+			if err := cmd.Start(); err != nil {
+				i.mu.Unlock()
 				Log(err.Error())
+			} else {
+				i.child = cmd
+				i.mu.Unlock()
+
+				if err := cmd.Wait(); err != nil {
+					Log(err.Error())
+				}
 			}
 		}
 
@@ -716,7 +795,9 @@ func (p *pool) run(i *rccInstance) {
 
 		// back off on fast failures (a spawn error would otherwise flood restarts)
 		if i.restarts > 3 {
-			time.Sleep(time.Duration(min(30, i.restarts)) * time.Second)
+			if !p.sleep(time.Duration(min(30, i.restarts)) * time.Second) {
+				return
+			}
 		}
 	}
 }
@@ -742,6 +823,12 @@ func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 	}
 
 	p.mu.Lock()
+
+	if p.stopped() {
+		p.mu.Unlock()
+
+		return nil, errors.New("pool is shutting down")
+	}
 
 	if j != nil {
 		instance.jobs[j.id] = j
