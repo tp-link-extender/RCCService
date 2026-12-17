@@ -22,7 +22,7 @@ type serveScript struct {
 }
 
 var (
-	reBaseURL = regexp.MustCompile(`local url = "http://" \.\. "([^"]+)"`) // the serve loadscript sets this up with the Site's DomainInsecure
+	reBaseURL = regexp.MustCompile(`local url = "https://" \.\. "([^"]+)"`) // the serve loadscript sets this up with the Site's Domain
 	rePresenceURL = regexp.MustCompile(`[a-z]+://[^"'\s]+/game/serverpresence\?ticket=[^"'\s]+`)
 	hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
@@ -110,7 +110,7 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	}
 
 	// RCC's own hosting script loads places via the asset route, not the rbxclient /game/{id} route that Studio-based hosting uses
-	mapLocation := fmt.Sprintf("http://%s/asset/?id=%d", baseURL, id)
+	mapLocation := fmt.Sprintf("https://%s/asset/?id=%d", baseURL, id)
 
 	switch {
 	case cfg.MapOverride && cfg.MapLocation == "none": // "none" skips map loading (tests)

@@ -44,7 +44,7 @@ pcall(function() settings().Diagnostics.LuaRamLimit = 0 end)
 
 ScriptContext.ScriptsDisabled = true
 
-local url = "http://_BASE_URL"
+local url = "https://_BASE_URL"
 
 pcall(function() game:SetPlaceID(_PLACE_ID, false) end)
 pcall(function() game:GetService("ChangeHistoryService"):SetEnabled(false) end)

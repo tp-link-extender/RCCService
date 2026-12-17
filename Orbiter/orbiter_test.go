@@ -288,7 +288,7 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 		gotPath = r.URL.Path
 
 		if r.URL.Path == "/game/4/serve" {
-			w.Write([]byte("local url = \"http://\" .. \"mercs.dev\""))
+			w.Write([]byte("local url = \"https://\" .. \"mercs.dev\""))
 			return
 		}
 

@@ -8,8 +8,8 @@ import (
 )
 
 // serveLoadscript is the part of the Site's serve loadscript the host script reads
-const serveLoadscript = `local url = "http://" .. "www.mercs.dev"
-Visit:SetPing("https://www.mercs.dev/game/serverpresence?ticket=abc123", 30)`
+const serveLoadscript = `local url = "https://" .. "mercs.dev"
+Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
 
 // placeholders every host script must have filled in
 var hostPlaceholders = []string{
@@ -56,7 +56,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(script, `game:Load("http://www.mercs.dev/asset/?id=42")`) {
+	if !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42")`) {
 		t.Errorf("composed script does not load the serve script's map")
 	}
 
@@ -70,7 +70,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 func TestHostScriptFallsBackToDomain(t *testing.T) {
 	if script := hostScriptFor(config{
 		Domain: "fallback.dev",
-	}, "no url here", 42, "tok"); !strings.Contains(script, `"http://fallback.dev/asset/?id=42"`) {
+	}, "no url here", 42, "tok"); !strings.Contains(script, `"https://fallback.dev/asset/?id=42"`) {
 		t.Errorf("without a serve base, the domain is used")
 	}
 }
@@ -121,11 +121,11 @@ func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 	script := hostScriptFor(config{
 		Domain: "fallback.dev",
 	}, serveLoadscript, 42, "tok")
-	if !strings.Contains(script, `"http://www.mercs.dev/asset/?id=42"`) {
+	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42"`) {
 		t.Errorf("map location did not use the serve script's base")
 	}
 
-	if !strings.Contains(script, `Visit:SetPing("https://www.mercs.dev/game/serverpresence?ticket=abc123", 30)`) {
+	if !strings.Contains(script, `Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`) {
 		t.Errorf("presence ping was not carried over")
 	}
 }
@@ -179,8 +179,8 @@ func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
 }
 
 func TestHostScriptRejectsUnsafeBaseURLFromServe(t *testing.T) {
-	injected := `local url = "http://" .. "evil.example.com; os.execute('x')"
-Visit:SetPing("https://www.mercs.dev/game/serverpresence?ticket=abc123", 30)`
+	injected := `local url = "https://" .. "evil.example.com; os.execute('x')"
+Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
 
 	script := hostScriptFor(config{
 		Domain: "mercs.dev",
@@ -190,7 +190,7 @@ Visit:SetPing("https://www.mercs.dev/game/serverpresence?ticket=abc123", 30)`
 		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
 	}
 
-	if !strings.Contains(script, `"http://mercs.dev/asset/?id=42"`) {
+	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42"`) {
 		t.Errorf("host script did not fall back to the configured domain:\n%s", script)
 	}
 }
