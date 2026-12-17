@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -101,6 +102,11 @@ func hostpingURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
 }
 
+// validateJoinURL is where an RCC host script asks the Orbiter to check a joining player's ticket, with the run's ping token
+func validateJoinURL(id int, token string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/validatejoin/%d/%s", loopbackPort, id, token)
+}
+
 // hostScriptFor fills the host script's placeholders from the config and a serve loadscript
 func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	baseURL := cfg.Domain
@@ -121,13 +127,18 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 
 	// matches the serverpresence URL directly instead of assuming how the loadscript spells out its Visit:SetPing call
 	var presenceLine string
+	serverTicket := ""
 
 	if presenceURL := rePresenceURL.FindString(serve); presenceURL != "" {
 		presenceLine = fmt.Sprintf("pcall(function() Visit:SetPing(%s, 30) end)", luaQuote(presenceURL))
+
+		if parsed, err := url.Parse(presenceURL); err == nil {
+			serverTicket = parsed.Query().Get("ticket")
+		}
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken))
+	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
 
 	return replacer.Replace(rccHostScript)
 }

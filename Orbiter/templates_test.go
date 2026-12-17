@@ -42,6 +42,8 @@ func TestTemplatePlaceholders(t *testing.T) {
 				"_PLACE_ID",
 				"_PRESENCE_PING",
 				"_SERVER_PORT",
+				"_SERVER_TICKET",
+				"_VALIDATE_JOIN_URL",
 			},
 		},
 		"render.xml": {renderTemplate, []string{"_RENDER_SCRIPT", "_TASK_ID"}},

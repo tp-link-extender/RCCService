@@ -66,12 +66,91 @@ if _MAP_LOCATION ~= "" then
 	print "[Orbiter][RCC]: map loaded"
 end
 
-Players.PlayerAdded:connect(function(player)
+local hostServerTicket = _SERVER_TICKET
+local function urlEncode(value)
+	return (tostring(value):gsub("[^%w_%.%-~]", function(char)
+		return string.format("%%%02X", string.byte(char))
+	end))
+end
+
+local function rejectPlayer(player)
+	pcall(function() player:Kick("Invalid join ticket") end)
+	pcall(function() player:Destroy() end)
+	pcall(function() player:Remove() end)
+	pcall(function() player.Parent = nil end)
+end
+
+local function validateJoin(player)
+	if _PLACE_ID == 0 then
+		return true
+	end
+
+	if hostServerTicket == "" then
+		return false
+	end
+
+	local appearance = player.CharacterAppearance
+	if type(appearance) ~= "string" then
+		return false
+	end
+
+	local ticket = string.match(appearance, "[?&]joinTicket=([^&#]+)")
+	if not ticket or ticket == "" then
+		return false
+	end
+
+	local validateUrl = "_VALIDATE_JOIN_URL?ticket=" .. urlEncode(ticket) .. "&userId=" .. tostring(player.userId) .. "&username=" .. urlEncode(player.Name)
+	local ok, response = pcall(function()
+		return game:HttpPost(validateUrl, "x", true, "text/plain")
+	end)
+
+	return ok and response == "OK"
+end
+
+local pendingJoins = {}
+
+local function queueJoinCheck(player)
 	print("Player " .. player.userId .. " added")
-end)
+	table.insert(pendingJoins, { player = player, deadline = os.time() + 10 })
+end
+
+local function processJoinChecks()
+	for i = #pendingJoins, 1, -1 do
+		local entry = pendingJoins[i]
+		local player = entry.player
+
+		if not player or player.Parent == nil then
+			table.remove(pendingJoins, i)
+		else
+			local appearance = player.CharacterAppearance
+			local ticket = type(appearance) == "string" and string.match(appearance, "[?&]joinTicket=([^&#]+)")
+
+			if ticket and ticket ~= "" then
+				table.remove(pendingJoins, i)
+				if not validateJoin(player) then
+					print("[Orbiter][RCC]: rejected join for user " .. tostring(player.userId))
+					rejectPlayer(player)
+				end
+			elseif os.time() > entry.deadline then
+				table.remove(pendingJoins, i)
+				print("[Orbiter][RCC]: rejected join without a ticket for user " .. tostring(player.userId))
+				rejectPlayer(player)
+			end
+		end
+	end
+end
+
+Players.PlayerAdded:connect(queueJoinCheck)
 Players.PlayerRemoving:connect(function(player)
+	for i = #pendingJoins, 1, -1 do
+		if pendingJoins[i].player == player then
+			table.remove(pendingJoins, i)
+		end
+	end
 	print("Player " .. player.userId .. " leaving")
 end)
+
+RunService.Heartbeat:connect(processJoinChecks)
 
 NetworkServer:Start(_SERVER_PORT)
 print "[Orbiter][RCC]: network server started"

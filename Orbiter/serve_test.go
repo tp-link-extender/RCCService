@@ -19,6 +19,8 @@ var hostPlaceholders = []string{
 	"_SERVER_PORT",
 	"_PRESENCE_PING",
 	"_HOSTPING_URL",
+	"_SERVER_TICKET",
+	"_VALIDATE_JOIN_URL",
 }
 
 func TestComposeHostScriptFailsWhenTheSiteDoes(t *testing.T) {
@@ -127,6 +129,10 @@ func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 
 	if !strings.Contains(script, `Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`) {
 		t.Errorf("presence ping was not carried over")
+	}
+
+	if !strings.Contains(script, `local hostServerTicket = "abc123"`) {
+		t.Errorf("server ticket was not carried over")
 	}
 }
 
