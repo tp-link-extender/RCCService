@@ -24,7 +24,7 @@ type orbiter struct {
 	// gameservers, keyed by place id. gsMu guards the maps and the channel below, and is taken before any gameserver's own mutex, never after
 	gsMu sync.Mutex
 	servers map[int]*gameserver
-	starting map[int]struct{} // ids with a start in progress
+	starting map[int]*gameserverStart // ids with a start in progress
 	pending map[int][][]string // statuses that arrived before their server was registered
 	added chan struct{} // closed and replaced whenever a server is registered
 
@@ -96,7 +96,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 			Timeout: 60 * time.Second,
 		},
 		servers: make(map[int]*gameserver),
-		starting: make(map[int]struct{}),
+		starting: make(map[int]*gameserverStart),
 		pending: make(map[int][][]string),
 		added: make(chan struct{}),
 		serves: make(map[int]serveScript),

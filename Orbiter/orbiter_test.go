@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -658,6 +660,62 @@ func TestStreamRouteOfRunningServerReturnsAtOnce(t *testing.T) {
 
 	if body := rec.Body.String(); !strings.Contains(body, "data: 2") || strings.Contains(body, "data: 1") {
 		t.Errorf("stream of a running server = %q, want only its Running event", body)
+	}
+}
+
+func TestStreamOfClaimedStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		finish func(*orbiter, int)
+		want string
+	}{
+		{
+			name: "registered",
+			finish: func(o *orbiter, id int) {
+				s := newGameserver(id, engineRCC, &udpRelay{})
+				o.registerServer(id, s)
+				s.setStatus(Running)
+			},
+			want: "data: 2\n\n",
+		},
+		{
+			name: "failed",
+			finish: func(o *orbiter, id int) { o.abandonStart(id) },
+			want: "data: 0\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := testOrbiter(t)
+			o.reserveStart(13)
+
+			srv := httptest.NewServer(o.publicMux())
+			defer srv.Close()
+			client := srv.Client()
+			client.Timeout = 3 * time.Second
+			res, err := client.Get(srv.URL + "/13")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("GET /13 = %d, want 200", res.StatusCode)
+			}
+
+			body := bufio.NewReader(res.Body)
+			if line, err := body.ReadString('\n'); err != nil || line != "data: 1\n" {
+				t.Fatalf("first status = %q, %v, want Starting", line, err)
+			}
+			if _, err := body.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+
+			tc.finish(o, 13)
+			remaining, err := io.ReadAll(body)
+			if err != nil || string(remaining) != tc.want {
+				t.Errorf("remaining statuses = %q, %v, want %q", remaining, err, tc.want)
+			}
+		})
 	}
 }
 

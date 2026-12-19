@@ -47,6 +47,12 @@ type (
 		StartTime int64 `json:"startTime"`
 		Status Status `json:"status"`
 	}
+
+	// gameserverStart tracks the result of a claimed start until its server is registered or the start fails
+	gameserverStart struct {
+		done chan struct{}
+		server *gameserver // published before done is closed, nil on failure
+	}
 )
 
 const (
@@ -210,7 +216,10 @@ func (o *orbiter) abandonStart(id int) {
 
 	defer o.gsMu.Unlock()
 
-	delete(o.starting, id)
+	if start := o.starting[id]; start != nil {
+		close(start.done)
+		delete(o.starting, id)
+	}
 	delete(o.pending, id)
 }
 
@@ -276,6 +285,14 @@ func (o *orbiter) gameserverByID(id int) (*gameserver, <-chan struct{}) {
 	defer o.gsMu.Unlock()
 
 	return o.servers[id], o.added
+}
+
+// streamServer returns either a registered gameserver or its in-progress start
+func (o *orbiter) streamServer(id int) (*gameserver, *gameserverStart) {
+	o.gsMu.Lock()
+	defer o.gsMu.Unlock()
+
+	return o.servers[id], o.starting[id]
 }
 
 // closeRoute closes a gameserver. Closing one that isn't running also succeeds
@@ -497,7 +514,11 @@ func (o *orbiter) registerServer(id int, s *gameserver) [][]string {
 
 	o.servers[id] = s
 
-	delete(o.starting, id)
+	if start := o.starting[id]; start != nil {
+		start.server = s
+		close(start.done)
+		delete(o.starting, id)
+	}
 	close(o.added)
 
 	o.added = make(chan struct{})
@@ -543,7 +564,6 @@ func (o *orbiter) portConflict(id int) (int, bool) {
 }
 
 // reserveStart claims the start of a place. It reports false when the place is already running or starting
-// reserveStart claims the start of a place. It reports false when the place is already running or starting
 func (o *orbiter) reserveStart(id int) bool {
 	o.gsMu.Lock()
 
@@ -557,7 +577,7 @@ func (o *orbiter) reserveStart(id int) bool {
 		return false
 	}
 
-	o.starting[id] = struct{}{}
+	o.starting[id] = &gameserverStart{done: make(chan struct{})}
 
 	return true
 }
@@ -811,8 +831,8 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	server, _ := o.gameserverByID(id)
-	if server == nil {
+	server, start := o.streamServer(id)
+	if server == nil && start == nil {
 		writeError(w, http.StatusNotFound, "gameserver not found for this ID")
 		return
 	}
@@ -831,13 +851,35 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 
 	enc := json.NewEncoder(w)
 
-	for {
-		status, changed := server.watch()
-
+	sendStatus := func(status Status) {
 		w.Write([]byte("data: "))
 		enc.Encode(status)
 		w.Write([]byte{'\n'})
 		flusher.Flush()
+	}
+
+	if start != nil {
+		sendStatus(Starting)
+
+		select {
+		case <-start.done:
+			server = start.server
+		case <-r.Context().Done():
+			return
+		}
+
+		if server == nil {
+			sendStatus(Closed)
+			return
+		}
+	}
+
+	for {
+		status, changed := server.watch()
+
+		if start == nil || status != Starting {
+			sendStatus(status)
+		}
 
 		if status != Starting {
 			return
