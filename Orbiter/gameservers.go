@@ -339,6 +339,7 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	if err := o.pool.Submit(jobID, "host", o.hostJobSOAP(id, pingToken, script)); err != nil {
 		o.dropPingToken(pingKey, pingToken)
 		relay.close()
+
 		return nil, fmt.Errorf("start RCC job: %w", err)
 	}
 
@@ -353,81 +354,27 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	return server, nil
 }
 
-// studioScriptArg wraps a script location in the Lua dofile call Studio's -script argument runs
-func studioScriptArg(location string) string {
-	return fmt.Sprintf("dofile(%s)", luaQuote(location))
-}
+// portConflict returns another running or starting place id whose gameserver port collides with id's, if any
+func (o *orbiter) portConflict(id int) (int, bool) {
+	port := idToPort(id)
 
-// studioServeScript is the Lua snippet that fetches a place's serve script from the loopback server with its token
-func studioServeScript(id int, token string) string {
-	return studioScriptArg(fmt.Sprintf("http://127.0.0.1:%d/serve/%d?t=%s", loopbackPort, id, token))
-}
+	o.gsMu.Lock()
 
-// studioArgv builds Studio's command line, whose -script argument runs the given Lua snippet
-func studioArgv(exePath, script string) []string {
-	argv := []string{exePath, "-script", script}
+	defer o.gsMu.Unlock()
 
-	if runtime.GOOS != "windows" {
-		argv = append([]string{"wine"}, argv...)
+	for other := range o.starting {
+		if other != id && idToPort(other) == port {
+			return other, true
+		}
 	}
 
-	return argv
-}
-
-// newStudioServer starts a 2013 Studio process with the place's serve script
-func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
-	exePath := fmt.Sprintf("%s%s/%s", versionPathStart, o.version, exeName)
-
-	// eh it still (kinda) makes sense to have this stat
-	if _, err := os.Stat(exePath); err != nil {
-		return nil, fmt.Errorf("retrieve studio executable metadata: %w", err)
+	for other, s := range o.servers {
+		if other != id && s.status() != Closed && idToPort(other) == port {
+			return other, true
+		}
 	}
 
-	relay, err := startRelay(id)
-	if err != nil {
-		return nil, err
-	}
-
-	scriptBody, err := o.fetchServeScript(id)
-	if err != nil {
-		relay.close()
-		return nil, fmt.Errorf("fetch serve script: %w", err)
-	}
-
-	token, err := o.registerServeScript(id, scriptBody)
-	if err != nil {
-		relay.close()
-		return nil, err
-	}
-
-	argv := studioArgv(exePath, studioServeScript(id, token))
-
-	cmd := childExec(argv[0], argv[1:]...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Start(); err != nil {
-		o.removeServeScript(id, token)
-		relay.close()
-
-		return nil, fmt.Errorf("start MercuryStudioBeta.exe: %w", err)
-	}
-
-	server := newGameserver(id, engineStudio, relay)
-	server.cmd = cmd
-	server.pid = cmd.Process.Pid
-	server.serveToken = token
-
-	return server, nil
-}
-
-// newServer starts a gameserver on an engine
-func (o *orbiter) newServer(engine string, id int) (*gameserver, error) {
-	if engine == engineRCC {
-		return o.newRCCServer(id)
-	}
-
-	return o.newStudioServer(id)
+	return 0, false
 }
 
 // registerServer makes a started server visible and returns the statuses that arrived before it
@@ -460,29 +407,6 @@ func (o *orbiter) removeServer(id int, s *gameserver) {
 	}
 }
 
-// portConflict returns another running or starting place id whose gameserver port collides with id's, if any
-func (o *orbiter) portConflict(id int) (int, bool) {
-	port := idToPort(id)
-
-	o.gsMu.Lock()
-
-	defer o.gsMu.Unlock()
-
-	for other := range o.starting {
-		if other != id && idToPort(other) == port {
-			return other, true
-		}
-	}
-
-	for other, s := range o.servers {
-		if other != id && s.status() != Closed && idToPort(other) == port {
-			return other, true
-		}
-	}
-
-	return 0, false
-}
-
 // reserveStart claims the start of a place. It reports false when the place is already running or starting
 // reserveStart claims the start of a place. It reports false when the place is already running or starting
 func (o *orbiter) reserveStart(id int) bool {
@@ -501,6 +425,56 @@ func (o *orbiter) reserveStart(id int) bool {
 	o.starting[id] = struct{}{}
 
 	return true
+}
+
+// streamRoute is the public status stream: an SSE event per state change until the server is running
+func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
+	// don't check the IP, this route is public
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+
+	id, ok := gameserverID(w, r)
+	if !ok {
+		return
+	}
+
+	server, _ := o.gameserverByID(id)
+	if server == nil {
+		writeError(w, http.StatusNotFound, "gameserver not found for this ID")
+		return
+	}
+
+	Log(fmt.Sprintf("[stream] %d request received", id))
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	enc := json.NewEncoder(w)
+
+	for {
+		status, changed := server.watch()
+
+		w.Write([]byte("data: "))
+		enc.Encode(status)
+		w.Write([]byte{'\n'})
+		flusher.Flush()
+
+		if status != Starting {
+			return
+		}
+
+		select {
+		case <-changed:
+		case <-r.Context().Done():
+			return
+		}
+	}
 }
 
 // trackRCCJob monitors a hosted RCC gameserver purely on engine pushes: "Ready" (which promotes the server to Running) and periodic "Heartbeat" pings. The port probe isn't used, since RCC's RakNet bindings aren't reliably checkable with test-bind sockets
@@ -636,58 +610,6 @@ func (o *orbiter) track(s *gameserver, id int) {
 	o.removeServer(id, s)
 }
 
-// startRoute starts a gameserver. Starting a place that's already running, or starting, is not an error
-func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
-	id, ok := gameserverID(w, r)
-	if !ok {
-		return
-	}
-
-	engine := r.URL.Query().Get("engine")
-	if engine == "" {
-		engine = o.cfg.DefaultEngine
-	}
-
-	if engine != engineStudio && engine != engineRCC {
-		writeError(w, http.StatusBadRequest, "engine must be studio or rcc")
-		return
-	}
-
-	Log(fmt.Sprintf("[start] %d request received (%s)", id, engine))
-
-	if other, conflict := o.portConflict(id); conflict {
-		Log(c.InRed(fmt.Sprintf("[start] %d shares port %d with gameserver %d", id, idToPort(id), other)))
-		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver id %d shares port %d with gameserver %d", id, idToPort(id), other))
-
-		return
-	}
-
-	if !o.reserveStart(id) {
-		Log(fmt.Sprintf("[start] %d already running or starting", id))
-		w.WriteHeader(http.StatusAccepted)
-
-		return
-	}
-
-	server, err := o.newServer(engine, id)
-	if err != nil {
-		o.abandonStart(id)
-		Log(c.InRed(fmt.Sprintf("[start] failed to start gameserver for ID %d: %s", id, err.Error())))
-		writeError(w, http.StatusInternalServerError, "failed to start gameserver: "+err.Error())
-
-		return
-	}
-
-	for _, data := range o.registerServer(id, server) {
-		o.applyStatus(server, data)
-	}
-
-	go o.track(server, id)
-
-	Log(fmt.Sprintf("[start] %d started", id))
-	w.WriteHeader(http.StatusAccepted)
-}
-
 // waitForServer returns the server registered for id, waiting up to timeout for one, or until ctx ends
 func (o *orbiter) waitForServer(ctx context.Context, id int, timeout time.Duration) *gameserver {
 	for deadline := time.After(timeout); ; {
@@ -742,52 +664,130 @@ func (o *orbiter) hostPingRoute(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// streamRoute is the public status stream: an SSE event per state change until the server is running
-func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
-	// don't check the IP, this route is public
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+// studioArgv builds Studio's command line, whose -script argument runs the given Lua snippet
+func studioArgv(exePath, script string) []string {
+	argv := []string{exePath, "-script", script}
 
+	if runtime.GOOS != "windows" {
+		argv = append([]string{"wine"}, argv...)
+	}
+
+	return argv
+}
+
+// studioScriptArg wraps a script location in the Lua dofile call Studio's -script argument runs
+func studioScriptArg(location string) string {
+	return fmt.Sprintf("dofile(%s)", luaQuote(location))
+}
+
+// studioServeScript is the Lua snippet that fetches a place's serve script from the loopback server with its token
+func studioServeScript(id int, token string) string {
+	return studioScriptArg(fmt.Sprintf("http://127.0.0.1:%d/serve/%d?t=%s", loopbackPort, id, token))
+}
+
+// newStudioServer starts a 2013 Studio process with the place's serve script
+func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
+	exePath := fmt.Sprintf("%s%s/%s", versionPathStart, o.version, exeName)
+
+	// eh it still (kinda) makes sense to have this stat
+	if _, err := os.Stat(exePath); err != nil {
+		return nil, fmt.Errorf("retrieve studio executable metadata: %w", err)
+	}
+
+	relay, err := startRelay(id)
+	if err != nil {
+		return nil, err
+	}
+
+	scriptBody, err := o.fetchServeScript(id)
+	if err != nil {
+		relay.close()
+		return nil, fmt.Errorf("fetch serve script: %w", err)
+	}
+
+	token, err := o.registerServeScript(id, scriptBody)
+	if err != nil {
+		relay.close()
+		return nil, err
+	}
+
+	argv := studioArgv(exePath, studioServeScript(id, token))
+	cmd := childExec(argv[0], argv[1:]...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	if err := cmd.Start(); err != nil {
+		o.removeServeScript(id, token)
+		relay.close()
+
+		return nil, fmt.Errorf("start MercuryStudioBeta.exe: %w", err)
+	}
+
+	server := newGameserver(id, engineStudio, relay)
+	server.cmd = cmd
+	server.pid = cmd.Process.Pid
+	server.serveToken = token
+
+	return server, nil
+}
+
+// newServer starts a gameserver on an engine
+func (o *orbiter) newServer(engine string, id int) (*gameserver, error) {
+	if engine == engineRCC {
+		return o.newRCCServer(id)
+	}
+
+	return o.newStudioServer(id)
+}
+
+// startRoute starts a gameserver. Starting a place that's already running, or starting, is not an error
+func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 	id, ok := gameserverID(w, r)
 	if !ok {
 		return
 	}
 
-	server, _ := o.gameserverByID(id)
-	if server == nil {
-		writeError(w, http.StatusNotFound, "gameserver not found for this ID")
+	engine := r.URL.Query().Get("engine")
+	if engine == "" {
+		engine = o.cfg.DefaultEngine
+	}
+
+	if engine != engineStudio && engine != engineRCC {
+		writeError(w, http.StatusBadRequest, "engine must be studio or rcc")
 		return
 	}
 
-	Log(fmt.Sprintf("[stream] %d request received", id))
+	Log(fmt.Sprintf("[start] %d request received (%s)", id, engine))
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+	if other, conflict := o.portConflict(id); conflict {
+		Log(c.InRed(fmt.Sprintf("[start] %d shares port %d with gameserver %d", id, idToPort(id), other)))
+		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver id %d shares port %d with gameserver %d", id, idToPort(id), other))
+
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
+	if !o.reserveStart(id) {
+		Log(fmt.Sprintf("[start] %d already running or starting", id))
+		w.WriteHeader(http.StatusAccepted)
 
-	enc := json.NewEncoder(w)
-
-	for {
-		status, changed := server.watch()
-
-		w.Write([]byte("data: "))
-		enc.Encode(status)
-		w.Write([]byte{'\n'})
-		flusher.Flush()
-
-		if status != Starting {
-			return
-		}
-
-		select {
-		case <-changed:
-		case <-r.Context().Done():
-			return
-		}
+		return
 	}
+
+	server, err := o.newServer(engine, id)
+	if err != nil {
+		o.abandonStart(id)
+		Log(c.InRed(fmt.Sprintf("[start] failed to start gameserver for ID %d: %s", id, err.Error())))
+		writeError(w, http.StatusInternalServerError, "failed to start gameserver: "+err.Error())
+
+		return
+	}
+
+	for _, data := range o.registerServer(id, server) {
+		o.applyStatus(server, data)
+	}
+
+	go o.track(server, id)
+
+	Log(fmt.Sprintf("[start] %d started", id))
+	w.WriteHeader(http.StatusAccepted)
 }

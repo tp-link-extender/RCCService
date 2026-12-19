@@ -98,6 +98,19 @@ func TestRenderIDValidation(t *testing.T) {
 	}
 }
 
+func TestRenderPingTokenIsAddedAndRequired(t *testing.T) {
+	const script string = `Render("http://127.0.0.1:64990/ping/12")`
+
+	if _, ok := withRenderPingToken(script, "1", "tok"); ok {
+		t.Errorf("render 1 matched render 12's callback URL")
+	}
+
+	got, ok := withRenderPingToken(script, "12", "tok")
+	if !ok || got != `Render("http://127.0.0.1:64990/ping/12/tok")` {
+		t.Errorf("withRenderPingToken = %q, %v", got, ok)
+	}
+}
+
 func TestStopIsOnceAndNeverReopens(t *testing.T) {
 	s := newGameserver(9, engineRCC, &udpRelay{})
 
@@ -243,7 +256,6 @@ func TestCloseUnknownGameserverIsNoContent(t *testing.T) {
 
 func TestDeferredStatusIsAppliedOnRegister(t *testing.T) {
 	o := testOrbiter(t)
-
 	if o.deferOrGet(13, []string{"Ready"}); len(o.pending[13]) != 0 {
 		t.Errorf("a status was held for a place that isn't starting")
 	}
@@ -330,6 +342,7 @@ func TestGameserverIDMustBePositive(t *testing.T) {
 
 func TestHostPingDefersWhenNoServerYet(t *testing.T) {
 	o := testOrbiter(t)
+
 	o.reserveStart(31)
 
 	token, _ := o.issuePingToken(hostPingKey(31))
@@ -444,6 +457,36 @@ func TestListeningSplitStaysSeparate(t *testing.T) {
 	}
 }
 
+func TestPingsNeedTheJobsCurrentToken(t *testing.T) {
+	o := testOrbiter(t)
+
+	o.reserveStart(7)
+
+	old, _ := o.issuePingToken(hostPingKey(7))
+	current, _ := o.issuePingToken(hostPingKey(7))
+	other, _ := o.issuePingToken(hostPingKey(8))
+
+	for _, path := range []string{
+		"/hostping/7",
+		"/hostping/7/",
+		"/hostping/7/" + old,
+		"/hostping/7/" + other,
+		"/ping/r1/" + current,
+	} {
+		if rec := serveBody(o.loopbackMux(), http.MethodPost, path, "", "Loaded"); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s = %d, want it refused", path, rec.Code)
+		}
+	}
+
+	if len(o.pending[7]) != 0 {
+		t.Errorf("a refused ping still held a status: %v", o.pending[7])
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/hostping/7/"+current, "", "Loaded"); rec.Code != http.StatusOK {
+		t.Errorf("ping with the current token = %d, want 200", rec.Code)
+	}
+}
+
 func TestPrivateRoutesNeedTheKey(t *testing.T) {
 	o := testOrbiter(t)
 	mux := o.privateMux()
@@ -555,6 +598,30 @@ func TestServeScriptNeedsTheToken(t *testing.T) {
 	}
 }
 
+func TestStartRejectsPortCollidingGameserver(t *testing.T) {
+	o := testOrbiter(t)
+	running := newGameserver(5, engineRCC, &udpRelay{})
+
+	running.setStatus(Running)
+	o.registerServer(5, running)
+
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/25005?engine=studio", testKey); rec.Code != http.StatusConflict {
+		t.Fatalf("PUT for a port-colliding id = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if _, exists := o.servers[25005]; exists {
+		t.Errorf("a port-colliding start registered a gameserver")
+	}
+
+	o2 := testOrbiter(t)
+
+	o2.reserveStart(7)
+
+	if rec := serve(o2.privateMux(), "PUT", "/gameserver/25007?engine=studio", testKey); rec.Code != http.StatusConflict {
+		t.Fatalf("PUT colliding with a starting id = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestStartRejectsUnknownEngine(t *testing.T) {
 	if rec := serve(testOrbiter(t).privateMux(), "PUT", "/gameserver/7?engine=roblox", testKey); rec.Code != http.StatusBadRequest {
 		t.Fatalf("PUT with a bad engine = %d, want 400", rec.Code)
@@ -575,29 +642,6 @@ func TestStartRunningGameserverIsAccepted(t *testing.T) {
 
 	if o.servers[7] != running {
 		t.Errorf("a start on a running place replaced its server")
-	}
-}
-
-func TestStartRejectsPortCollidingGameserver(t *testing.T) {
-	o := testOrbiter(t)
-	running := newGameserver(5, engineRCC, &udpRelay{})
-
-	running.setStatus(Running)
-	o.registerServer(5, running)
-
-	if rec := serve(o.privateMux(), "PUT", "/gameserver/25005?engine=studio", testKey); rec.Code != http.StatusConflict {
-		t.Fatalf("PUT for a port-colliding id = %d, want 409; body: %s", rec.Code, rec.Body.String())
-	}
-
-	if _, exists := o.servers[25005]; exists {
-		t.Errorf("a port-colliding start registered a gameserver")
-	}
-
-	o2 := testOrbiter(t)
-	o2.reserveStart(7)
-
-	if rec := serve(o2.privateMux(), "PUT", "/gameserver/25007?engine=studio", testKey); rec.Code != http.StatusConflict {
-		t.Fatalf("PUT colliding with a starting id = %d, want 409; body: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -661,6 +705,19 @@ func TestStreamRouteOfRunningServerReturnsAtOnce(t *testing.T) {
 	}
 }
 
+func TestStreamUnknownGameserverIs404Immediately(t *testing.T) {
+	o := testOrbiter(t)
+	start := time.Now()
+
+	if rec := serve(o.publicMux(), http.MethodGet, "/404", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /404 = %d, want 404", rec.Code)
+	}
+
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("unknown stream returned after %s, want immediately", elapsed)
+	}
+}
+
 func TestUnauthorizedBodyIsJSON(t *testing.T) {
 	rec := serve(testOrbiter(t).privateMux(), "GET", "/gameservers", "")
 
@@ -671,55 +728,5 @@ func TestUnauthorizedBodyIsJSON(t *testing.T) {
 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("content type = %q", ct)
-	}
-}
-
-func TestPingsNeedTheJobsCurrentToken(t *testing.T) {
-	o := testOrbiter(t)
-	o.reserveStart(7)
-
-	old, _ := o.issuePingToken(hostPingKey(7))
-	current, _ := o.issuePingToken(hostPingKey(7))
-	other, _ := o.issuePingToken(hostPingKey(8))
-
-	for _, path := range []string{"/hostping/7", "/hostping/7/", "/hostping/7/" + old, "/hostping/7/" + other, "/ping/r1/" + current} {
-		if rec := serveBody(o.loopbackMux(), http.MethodPost, path, "", "Loaded"); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
-			t.Errorf("POST %s = %d, want it refused", path, rec.Code)
-		}
-	}
-
-	if len(o.pending[7]) != 0 {
-		t.Errorf("a refused ping still held a status: %v", o.pending[7])
-	}
-
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/hostping/7/"+current, "", "Loaded"); rec.Code != http.StatusOK {
-		t.Errorf("ping with the current token = %d, want 200", rec.Code)
-	}
-}
-
-func TestRenderPingTokenIsAddedAndRequired(t *testing.T) {
-	script := `Render("http://127.0.0.1:64990/ping/12")`
-
-	if _, ok := withRenderPingToken(script, "1", "tok"); ok {
-		t.Errorf("render 1 matched render 12's callback URL")
-	}
-
-	got, ok := withRenderPingToken(script, "12", "tok")
-	if !ok || got != `Render("http://127.0.0.1:64990/ping/12/tok")` {
-		t.Errorf("withRenderPingToken = %q, %v", got, ok)
-	}
-}
-
-func TestStreamUnknownGameserverIs404Immediately(t *testing.T) {
-	o := testOrbiter(t)
-	start := time.Now()
-	rec := serve(o.publicMux(), http.MethodGet, "/404", "")
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET /404 = %d, want 404", rec.Code)
-	}
-
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Errorf("unknown stream returned after %s, want immediately", elapsed)
 	}
 }

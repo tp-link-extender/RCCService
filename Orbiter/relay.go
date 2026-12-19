@@ -25,9 +25,9 @@ type (
 		client *net.UDPAddr
 		clientIP string
 		gs *net.UDPConn
-		created time.Time // immutable, for evicting the oldest unreplied session
+		created, // immutable, for evicting the oldest unreplied session
 		last time.Time // guarded by mu, written by both directions of the relay
-		clientPackets int // guarded by mu
+		clientPackets, // guarded by mu
 		serverReplies int // guarded by mu
 		mu sync.Mutex
 	}
@@ -61,6 +61,17 @@ func idToPort(id int) int {
 	return 10000 + id%proxyOffset
 }
 
+// close shuts the relay down. Closing its socket ends the loop and every session under it
+func (r *udpRelay) close() {
+	r.stop.Do(func() {
+		if r.conn != nil {
+			r.conn.Close()
+		}
+
+		Log(c.InYellow(fmt.Sprintf("[relay:%d] stopped", r.port)))
+	})
+}
+
 // logSession emits a per-session relay log line at most once per interval, appending how many similar lines were suppressed
 func (r *udpRelay) logSession(txt string) {
 	r.logMu.Lock()
@@ -68,6 +79,7 @@ func (r *udpRelay) logSession(txt string) {
 	now := time.Now()
 	if now.Before(r.logNext) {
 		r.logSuppressed++
+
 		r.logMu.Unlock()
 
 		return
@@ -84,43 +96,6 @@ func (r *udpRelay) logSession(txt string) {
 	}
 
 	Log(txt)
-}
-
-// close shuts the relay down. Closing its socket ends the loop and every session under it
-func (r *udpRelay) close() {
-	r.stop.Do(func() {
-		if r.conn != nil {
-			r.conn.Close()
-		}
-
-		Log(c.InYellow(fmt.Sprintf("[relay:%d] stopped", r.port)))
-	})
-}
-
-func (s *udpSession) lastSeen() time.Time {
-	s.mu.Lock()
-
-	defer s.mu.Unlock()
-
-	return s.last
-}
-
-func (s *udpSession) touch() {
-	s.mu.Lock()
-
-	s.last = time.Now()
-
-	s.mu.Unlock()
-}
-
-// recordClientPacket counts a client datagram, marking a client that has sent more than the initial spoofable packet as confirmed
-func (s *udpSession) recordClientPacket() {
-	s.mu.Lock()
-
-	s.clientPackets++
-	s.last = time.Now()
-
-	s.mu.Unlock()
 }
 
 // allowReply reports whether a gameserver reply may be forwarded, limiting replies before the client has sent a second packet
@@ -149,6 +124,32 @@ func (s *udpSession) hasServerReply() bool {
 	defer s.mu.Unlock()
 
 	return s.serverReplies > 0
+}
+
+func (s *udpSession) lastSeen() time.Time {
+	s.mu.Lock()
+
+	defer s.mu.Unlock()
+
+	return s.last
+}
+
+// recordClientPacket counts a client datagram, marking a client that has sent more than the initial spoofable packet as confirmed
+func (s *udpSession) recordClientPacket() {
+	s.mu.Lock()
+
+	s.clientPackets++
+	s.last = time.Now()
+
+	s.mu.Unlock()
+}
+
+func (s *udpSession) touch() {
+	s.mu.Lock()
+
+	s.last = time.Now()
+
+	s.mu.Unlock()
 }
 
 // relayToClient forwards a gameserver's replies to the client until the gameserver side closes
@@ -289,6 +290,7 @@ func (r *udpRelay) run() {
 			if err != nil {
 				mu.Unlock()
 				r.logSession(c.InRed(fmt.Sprintf("[relay:%d] failed to dial gameserver %s: %v", r.port, gsAddr.String(), err)))
+
 				continue
 			}
 

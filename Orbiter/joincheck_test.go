@@ -40,8 +40,8 @@ func TestValidateJoinRouteForwardsToSite(t *testing.T) {
 	}
 
 	mux := o.loopbackMux()
-
 	rec := serveBody(mux, http.MethodPost, "/validatejoin/7/"+token+"?ticket=abc123&userId=42&username=Alice+Bob", "", "")
+
 	if rec.Code != http.StatusOK || rec.Body.String() != "OK" {
 		t.Fatalf("allowed validatejoin = %d %q, want 200 OK", rec.Code, rec.Body.String())
 	}
@@ -51,6 +51,7 @@ func TestValidateJoinRouteForwardsToSite(t *testing.T) {
 	}
 
 	rec = serveBody(mux, http.MethodPost, "/validatejoin/7/"+token+"?ticket=abc123&userId=99&username=Alice", "", "")
+
 	if rec.Code != http.StatusOK || rec.Body.String() != "NO" {
 		t.Fatalf("denied validatejoin = %d %q, want 200 NO", rec.Code, rec.Body.String())
 	}
@@ -60,6 +61,7 @@ func TestValidateJoinRouteForwardsToSite(t *testing.T) {
 		"/validatejoin/8/" + token + "?ticket=abc123&userId=42&username=Alice",
 	} {
 		rec = serveBody(mux, http.MethodPost, path, "", "")
+
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("POST %s = %d, want 404", path, rec.Code)
 		}

@@ -188,6 +188,11 @@ func (j *job) stopRenewing() {
 	})
 }
 
+// jobKey keys jobs by kind and id, so a numeric render id can't collide with a host place id
+func jobKey(kind, id string) string {
+	return kind + "/" + id
+}
+
 // newPool builds the job pool. reserved are ports the Orbiter itself listens on
 func newPool(cfg config, reserved ...int) *pool {
 	expiration := strconv.Itoa(cfg.HostExpiration)
@@ -216,57 +221,6 @@ func newPool(cfg config, reserved ...int) *pool {
 	}
 
 	return p
-}
-
-// stopped reports whether the pool has begun shutting down
-func (p *pool) stopped() bool {
-	if p.stop == nil {
-		return false
-	}
-
-	select {
-	case <-p.stop:
-		return true
-	default:
-		return false
-	}
-}
-
-// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
-func (p *pool) sleep(d time.Duration) bool {
-	if p.stop == nil {
-		time.Sleep(d)
-
-		return true
-	}
-
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-
-	select {
-	case <-p.stop:
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-// shutdown stops every RCC instance in the pool and prevents new ones from spawning
-func (p *pool) shutdown() {
-	p.shutdownOnce.Do(func() {
-		p.mu.Lock()
-
-		if p.stop != nil {
-			close(p.stop)
-		}
-		instances := slices.Clone(p.instances)
-
-		p.mu.Unlock()
-
-		for _, instance := range instances {
-			instance.kill()
-		}
-	})
 }
 
 // newSOAPRequest builds a SOAP POST with the headers RCCService expects
@@ -326,11 +280,6 @@ func (p *pool) allocPort() (int, error) {
 	}
 
 	return 0, errors.New("no available ports")
-}
-
-// jobKey keys jobs by kind and id, so a numeric render id can't collide with a host place id
-func jobKey(kind, id string) string {
-	return kind + "/" + id
 }
 
 // getJob returns the job of a kind with an id, or nil
@@ -414,8 +363,7 @@ func (p *pool) removeJob(j *job) {
 
 	defer p.mu.Unlock()
 
-	key := jobKey(j.kind, j.id)
-	if p.jobs[key] == j {
+	if key := jobKey(j.kind, j.id); p.jobs[key] == j {
 		delete(p.jobs, key)
 	}
 }
@@ -442,6 +390,39 @@ func (p *pool) freeRenderJob(j *job) {
 // freeRenderSlot frees a render job's slot once its render has finished
 func (p *pool) freeRenderSlot(id string) {
 	p.freeRenderJob(p.getJob("render", id))
+}
+
+// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
+func (p *pool) sleep(d time.Duration) bool {
+	if p.stop == nil {
+		time.Sleep(d)
+		return true
+	}
+
+	timer := time.NewTimer(d)
+
+	defer timer.Stop()
+
+	select {
+	case <-p.stop:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// stopped reports whether the pool has begun shutting down
+func (p *pool) stopped() bool {
+	if p.stop == nil {
+		return false
+	}
+
+	select {
+	case <-p.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // rccArgv is the command line that starts an RCC instance on a port
@@ -498,6 +479,24 @@ func (p *pool) idleShutdown(instance *rccInstance) {
 
 	Log(c.InYellow(fmt.Sprintf("Host instance on port %d has no active jobs, closing it...", instance.port)))
 	instance.kill()
+}
+
+// shutdown stops every RCC instance in the pool and prevents new ones from spawning
+func (p *pool) shutdown() {
+	p.shutdownOnce.Do(func() {
+		p.mu.Lock()
+		if p.stop != nil {
+			close(p.stop)
+		}
+
+		instances := slices.Clone(p.instances)
+
+		p.mu.Unlock()
+
+		for _, instance := range instances {
+			instance.kill()
+		}
+	})
 }
 
 // trackPid finds the pid of a detached instance, so it can be killed later. It reports whether the process appeared at all within the polling window.
@@ -588,7 +587,6 @@ func (p *pool) CloseJob(kind, id string) {
 		if instance != nil {
 			// the job's slot is freed below whether the close lands or not
 			p.closeJobOn(instance, id)
-
 			instance.mu.Lock()
 			delete(instance.jobs, id)
 			instance.mu.Unlock()
@@ -696,6 +694,7 @@ func (p *pool) run(i *rccInstance) {
 		case modeDetached:
 			if err := spawnDetached(i); err != nil {
 				Log(c.InRed(fmt.Sprintf("Failed to spawn RCCService on port %d: %s", i.port, err.Error())))
+
 				if !p.sleep(10 * time.Second) {
 					return
 				}
@@ -710,7 +709,6 @@ func (p *pool) run(i *rccInstance) {
 
 			if p.stopped() {
 				i.kill()
-
 				return
 			}
 
@@ -731,10 +729,8 @@ func (p *pool) run(i *rccInstance) {
 			}
 
 			i.mu.Lock()
-
 			if !i.alive || p.stopped() {
 				i.mu.Unlock()
-
 				return
 			}
 
@@ -744,6 +740,7 @@ func (p *pool) run(i *rccInstance) {
 				Log(err.Error())
 			} else {
 				i.child = cmd
+
 				i.mu.Unlock()
 
 				if err := cmd.Wait(); err != nil {
@@ -823,10 +820,8 @@ func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 	}
 
 	p.mu.Lock()
-
 	if p.stopped() {
 		p.mu.Unlock()
-
 		return nil, errors.New("pool is shutting down")
 	}
 
@@ -862,7 +857,9 @@ func waitForRCC(port int) error {
 // Submit adds a job to the pool, sends the SOAP request to an instance (spawning a new instance if they're all full), and starts lease renewal for host jobs
 func (p *pool) Submit(id, kind, soap string) error {
 	p.mu.Lock()
+
 	key := jobKey(kind, id)
+
 	if _, exists := p.jobs[key]; exists {
 		p.mu.Unlock()
 		return errors.New("job " + id + " already exists")
@@ -896,8 +893,8 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 		return err
 	}
-
 	instance, ok := p.pickInstance(j)
+
 	if !ok {
 		Log(c.InBlue(fmt.Sprintf("All %s RCCService instances are full, spawning a new one...", kind)))
 

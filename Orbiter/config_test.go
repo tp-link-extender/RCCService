@@ -61,6 +61,20 @@ func TestLoadConfigErrorNamesTheVariable(t *testing.T) {
 	}
 }
 
+func TestLoadConfigMapOverride(t *testing.T) {
+	env := validEnv()
+	env["RCC_MAP_LOCATION"] = "none"
+
+	cfg, err := loadConfig(envOf(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !cfg.MapOverride || cfg.MapLocation != "none" {
+		t.Errorf("override = (%v, %q), want (true, none)", cfg.MapOverride, cfg.MapLocation)
+	}
+}
+
 func TestLoadConfigPrivateAddrAndProductionSiteURL(t *testing.T) {
 	env := validEnv()
 	env["PRIVATE_ADDR"] = "0.0.0.0:64991"
@@ -82,20 +96,6 @@ func TestLoadConfigPrivateAddrAndProductionSiteURL(t *testing.T) {
 		if _, err := loadConfig(envOf(env)); err != nil {
 			t.Errorf("production loopback SITE_URL %q rejected: %v", siteURL, err)
 		}
-	}
-}
-
-func TestLoadConfigMapOverride(t *testing.T) {
-	env := validEnv()
-	env["RCC_MAP_LOCATION"] = "none"
-
-	cfg, err := loadConfig(envOf(env))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if !cfg.MapOverride || cfg.MapLocation != "none" {
-		t.Errorf("override = (%v, %q), want (true, none)", cfg.MapOverride, cfg.MapLocation)
 	}
 }
 

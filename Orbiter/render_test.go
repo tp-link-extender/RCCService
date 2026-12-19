@@ -203,6 +203,36 @@ func TestRenderSOAPDoesNotRescanScript(t *testing.T) {
 	}
 }
 
+func TestRestorePingToken(t *testing.T) {
+	o := testOrbiter(t)
+	token, previous, _ := o.swapPingToken("k")
+
+	o.restorePingToken("k", token, previous)
+
+	if _, ok := o.pingTokens["k"]; ok {
+		t.Errorf("restoring a first token left it behind")
+	}
+
+	old, _ := o.issuePingToken("k")
+	token, previous, _ = o.swapPingToken("k")
+	newer, _ := o.issuePingToken("k")
+
+	// a newer run's token is never rolled back
+	o.restorePingToken("k", token, previous)
+
+	if !o.pingTokenMatches("k", newer) {
+		t.Errorf("restore rolled back a newer token")
+	}
+
+	token, previous, _ = o.swapPingToken("k")
+
+	o.restorePingToken("k", token, previous)
+
+	if !o.pingTokenMatches("k", newer) || o.pingTokenMatches("k", old) {
+		t.Errorf("restore did not hand back the previous token")
+	}
+}
+
 func TestXMLTextEscapes(t *testing.T) {
 	const want string = `a &lt; b &amp;&amp; c &gt; d`
 
@@ -336,6 +366,34 @@ func serveBody(h http.Handler, method, path, bearer, body string) *httptest.Resp
 	return rec
 }
 
+func TestDuplicateRenderKeepsTheFirstRunsToken(t *testing.T) {
+	const script string = `print("http://127.0.0.1:64990/ping/job1")`
+
+	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		w.Write([]byte("ok"))
+	})
+	o := testOrbiter(t)
+	o.pool = pool
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusAccepted {
+		t.Fatalf("first render = %d, want 202", rec.Code)
+	}
+
+	o.pingMu.Lock()
+
+	first := o.pingTokens[renderPingKey("job1")]
+
+	o.pingMu.Unlock()
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("duplicate render = %d, want 500", rec.Code)
+	}
+
+	if !o.pingTokenMatches(renderPingKey("job1"), first) {
+		t.Errorf("a refused duplicate render replaced the running render's ping token")
+	}
+}
+
 func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	var (
 		mu sync.Mutex
@@ -372,8 +430,8 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	}
 	pool.jobs[jobKey(j.kind, j.id)] = j
 	inst.jobs[j.id] = j
-
 	token1, _ := o.issuePingToken(renderPingKey("job1"))
+
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token1, "", "Rendering"); rec.Code != http.StatusOK {
 		t.Fatalf("POST /ping/job1 = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
@@ -408,8 +466,8 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	}
 	pool.jobs[jobKey(j2.kind, j2.id)] = j2
 	inst.jobs[j2.id] = j2
-
 	token2, _ := o.issuePingToken(renderPingKey("job2"))
+
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2/"+token2, "", "Exploded"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad callback ping = %d, want 400", rec.Code)
 	}
@@ -483,60 +541,5 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 
 	if pool.getJob("render", "job1") == nil {
 		t.Errorf("the render job was not registered with the pool")
-	}
-}
-
-func TestDuplicateRenderKeepsTheFirstRunsToken(t *testing.T) {
-	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		w.Write([]byte("ok"))
-	})
-	o := testOrbiter(t)
-	o.pool = pool
-
-	script := `print("http://127.0.0.1:64990/ping/job1")`
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusAccepted {
-		t.Fatalf("first render = %d, want 202", rec.Code)
-	}
-
-	o.pingMu.Lock()
-	first := o.pingTokens[renderPingKey("job1")]
-	o.pingMu.Unlock()
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("duplicate render = %d, want 500", rec.Code)
-	}
-
-	if !o.pingTokenMatches(renderPingKey("job1"), first) {
-		t.Errorf("a refused duplicate render replaced the running render's ping token")
-	}
-}
-
-func TestRestorePingToken(t *testing.T) {
-	o := testOrbiter(t)
-
-	token, previous, _ := o.swapPingToken("k")
-	o.restorePingToken("k", token, previous)
-
-	if _, ok := o.pingTokens["k"]; ok {
-		t.Errorf("restoring a first token left it behind")
-	}
-
-	old, _ := o.issuePingToken("k")
-	token, previous, _ = o.swapPingToken("k")
-	newer, _ := o.issuePingToken("k")
-
-	// a newer run's token is never rolled back
-	o.restorePingToken("k", token, previous)
-
-	if !o.pingTokenMatches("k", newer) {
-		t.Errorf("restore rolled back a newer token")
-	}
-
-	token, previous, _ = o.swapPingToken("k")
-	o.restorePingToken("k", token, previous)
-
-	if !o.pingTokenMatches("k", newer) || o.pingTokenMatches("k", old) {
-		t.Errorf("restore did not hand back the previous token")
 	}
 }

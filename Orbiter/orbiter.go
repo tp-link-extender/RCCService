@@ -84,6 +84,7 @@ func keyMatches(r *http.Request, key string) bool {
 
 func newOrbiter(cfg config, version string) *orbiter {
 	privatePortReserved := privatePort
+
 	if port, err := addrPort(cfg.PrivateAddr); err == nil {
 		privatePortReserved = port
 	}

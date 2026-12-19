@@ -28,45 +28,9 @@ var (
 	hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
 
-// luaQuote returns s as a Lua 5.1 double-quoted string literal, escaping backslashes, quotes and control bytes with Lua's own escapes and leaving UTF-8 bytes as they are, unlike strconv.Quote's Go-only \u and \x escapes
-func luaQuote(s string) string {
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('"')
-
-	for i := range len(s) {
-		c := s[i]
-		switch c {
-		case '\\':
-			b.WriteString(`\\`)
-		case '"':
-			b.WriteString(`\"`)
-		case '\a':
-			b.WriteString(`\a`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\f':
-			b.WriteString(`\f`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		case '\v':
-			b.WriteString(`\v`)
-		default:
-			if c < 0x20 || c == 0x7f {
-				fmt.Fprintf(&b, `\%03d`, c)
-			} else {
-				b.WriteByte(c)
-			}
-		}
-	}
-
-	b.WriteByte('"')
-
-	return b.String()
+// hostpingURL is where RCC scripts send a hosted place's statuses, with the run's ping token
+func hostpingURL(id int, token string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
 }
 
 // isSafeHostPort reports whether s is a plain hostname or IP literal, with an optional numeric port, safe to insert into Lua
@@ -97,50 +61,45 @@ func isSafeHostPort(s string) bool {
 	return hostnamePattern.MatchString(host)
 }
 
-// hostpingURL is where RCC scripts send a hosted place's statuses, with the run's ping token
-func hostpingURL(id int, token string) string {
-	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
-}
+// luaQuote returns s as a Lua 5.1 double-quoted string literal, escaping backslashes, quotes and control bytes with Lua's own escapes and leaving UTF-8 bytes as they are, unlike strconv.Quote's Go-only \u and \x escapes
+func luaQuote(s string) string {
+	var b strings.Builder
 
-// validateJoinURL is where an RCC host script asks the Orbiter to check a joining player's ticket, with the run's ping token
-func validateJoinURL(id int, token string) string {
-	return fmt.Sprintf("http://127.0.0.1:%d/validatejoin/%d/%s", loopbackPort, id, token)
-}
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
 
-// hostScriptFor fills the host script's placeholders from the config and a serve loadscript
-func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
-	baseURL := cfg.Domain
-
-	if m := reBaseURL.FindStringSubmatch(serve); m != nil && isSafeHostPort(m[1]) {
-		baseURL = m[1]
-	}
-
-	// RCC's own hosting script loads places via the asset route, not the rbxclient /game/{id} route that Studio-based hosting uses
-	mapLocation := fmt.Sprintf("https://%s/asset/?id=%d", baseURL, id)
-
-	switch {
-	case cfg.MapOverride && cfg.MapLocation == "none": // "none" skips map loading (tests)
-		mapLocation = ""
-	case cfg.MapOverride:
-		mapLocation = cfg.MapLocation
-	}
-
-	// matches the serverpresence URL directly instead of assuming how the loadscript spells out its Visit:SetPing call
-	var presenceLine string
-	serverTicket := ""
-
-	if presenceURL := rePresenceURL.FindString(serve); presenceURL != "" {
-		presenceLine = fmt.Sprintf("pcall(function() Visit:SetPing(%s, 30) end)", luaQuote(presenceURL))
-
-		if parsed, err := url.Parse(presenceURL); err == nil {
-			serverTicket = parsed.Query().Get("ticket")
+	for i := range len(s) {
+		switch c := s[i]; c {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\a':
+			b.WriteString(`\a`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\v':
+			b.WriteString(`\v`)
+		default:
+			if c < 0x20 || c == 0x7f {
+				fmt.Fprintf(&b, `\%03d`, c)
+			} else {
+				b.WriteByte(c)
+			}
 		}
 	}
 
-	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
+	b.WriteByte('"')
 
-	return replacer.Replace(rccHostScript)
+	return b.String()
 }
 
 // fetchServeScript gets a place's serve loadscript from the Site, which only gives it out with the key
@@ -175,20 +134,6 @@ func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
 	}
 
 	return body, nil
-}
-
-// composeHostScript builds the inline, RCC-safe host script for a place. Most of its parameters come from the Site's serve loadscript, which already has the right domain, map and authentication
-func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
-	serve, err := o.fetchServeScript(id)
-	if err != nil {
-		return "", err
-	}
-
-	script := hostScriptFor(o.cfg, string(serve), id, pingToken)
-
-	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
-
-	return script, nil
 }
 
 // registerServeScript stores a serve script under a fresh token and returns the token
@@ -249,4 +194,61 @@ func (o *orbiter) serveRoute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(s.body)
+}
+
+// validateJoinURL is where an RCC host script asks the Orbiter to check a joining player's ticket, with the run's ping token
+func validateJoinURL(id int, token string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/validatejoin/%d/%s", loopbackPort, id, token)
+}
+
+// hostScriptFor fills the host script's placeholders from the config and a serve loadscript
+func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
+	baseURL := cfg.Domain
+
+	if m := reBaseURL.FindStringSubmatch(serve); m != nil && isSafeHostPort(m[1]) {
+		baseURL = m[1]
+	}
+
+	// RCC's own hosting script loads places via the asset route, not the rbxclient /game/{id} route that Studio-based hosting uses
+	mapLocation := fmt.Sprintf("https://%s/asset/?id=%d", baseURL, id)
+
+	switch {
+	case cfg.MapOverride && cfg.MapLocation == "none": // "none" skips map loading (tests)
+		mapLocation = ""
+	case cfg.MapOverride:
+		mapLocation = cfg.MapLocation
+	}
+
+	var (
+		// matches the serverpresence URL directly instead of assuming how the loadscript spells out its Visit:SetPing call
+		presenceLine string
+		serverTicket string
+	)
+
+	if presenceURL := rePresenceURL.FindString(serve); presenceURL != "" {
+		presenceLine = fmt.Sprintf("pcall(function() Visit:SetPing(%s, 30) end)", luaQuote(presenceURL))
+
+		if parsed, err := url.Parse(presenceURL); err == nil {
+			serverTicket = parsed.Query().Get("ticket")
+		}
+	}
+
+	// a single-pass replacer, so a substituted value is never rescanned for placeholders
+	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
+
+	return replacer.Replace(rccHostScript)
+}
+
+// composeHostScript builds the inline, RCC-safe host script for a place. Most of its parameters come from the Site's serve loadscript, which already has the right domain, map and authentication
+func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
+	serve, err := o.fetchServeScript(id)
+	if err != nil {
+		return "", err
+	}
+
+	script := hostScriptFor(o.cfg, string(serve), id, pingToken)
+
+	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
+
+	return script, nil
 }

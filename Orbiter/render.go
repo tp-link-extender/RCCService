@@ -266,6 +266,11 @@ func renderPingURL(id string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/ping/%s", loopbackPort, id)
 }
 
+// renderSOAP is the BatchJobEx request for a render. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
+func renderSOAP(id, script string) string {
+	return strings.NewReplacer("_TASK_ID", xmlText.Replace(id), "_RENDER_SCRIPT", xmlText.Replace(script)).Replace(renderTemplate)
+}
+
 // withRenderPingToken adds token to the render script's callback URL. The Site writes the URL as a double-quoted Lua string, and its escaping leaves every character of the URL as written, so it appears literally. A script without the URL could never report back, so it's refused
 func withRenderPingToken(script, id, token string) (string, bool) {
 	// matched with its closing quote, so /ping/1 doesn't also match /ping/12
@@ -275,11 +280,6 @@ func withRenderPingToken(script, id, token string) (string, bool) {
 	}
 
 	return strings.ReplaceAll(script, quoted, renderPingURL(id)+"/"+token+`"`), true
-}
-
-// renderSOAP is the BatchJobEx request for a render. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
-func renderSOAP(id, script string) string {
-	return strings.NewReplacer("_TASK_ID", xmlText.Replace(id), "_RENDER_SCRIPT", xmlText.Replace(script)).Replace(renderTemplate)
 }
 
 // renderStartRoute starts a render from the Site. The body is the render loadscript, already carrying its PING_URL (the loopback callback)
@@ -331,6 +331,5 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 	time.AfterFunc(renderSlotTimeout, func() {
 		o.dropPingToken(pingKey, pingToken)
 	})
-
 	w.WriteHeader(http.StatusAccepted)
 }

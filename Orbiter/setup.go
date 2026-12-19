@@ -28,6 +28,35 @@ import (
 	c "github.com/TwiN/go-color"
 )
 
+type (
+	// limitReader reads at most remaining bytes and reports its limit error rather than EOF once the stream goes past them, so a truncated archive or download can't look complete
+	limitReader struct {
+		r io.Reader
+		remaining int64
+		exceeded bool
+		err error
+	}
+
+	// setupManifest is the outer signed manifest file served at /manifest.json
+	setupManifest struct {
+		Payload string `json:"payload"`
+		Signature string `json:"signature"`
+	}
+
+	// setupYear describes one year's compressed client archive
+	setupYear struct {
+		Version string `json:"version"`
+		Size int64 `json:"size"`
+		Hash string `json:"hash"`
+	}
+
+	// setupPayload is the signed manifest payload, with each year's archives keyed by platform
+	setupPayload struct {
+		Algorithm string `json:"algorithm"`
+		Years map[string]map[string]setupYear `json:"years"`
+	}
+)
+
 const (
 	versionPathStart = "./Versions/version-"
 
@@ -56,82 +85,30 @@ const (
 	setupRequestTimeout = 10 * time.Minute
 )
 
-// versionPattern matches the client version names the setup domain serves, which double as directory names
-var versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var (
+	// versionPattern matches the client version names the setup domain serves, which double as directory names
+	versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// setupHashPattern matches a lowercase hex SHA3-256 digest
-var setupHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// setupHashPattern matches a lowercase hex SHA3-256 digest
+	setupHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-//go:embed setup-public.pem
-var setupPublicKeyPEM []byte
+	//go:embed setup-public.pem
+	setupPublicKeyPEM []byte
 
-// setupPublicKey verifies setup manifests; tests replace it with an ephemeral key
-var setupPublicKey = mustParseSetupPublicKey(setupPublicKeyPEM)
+	// setupPublicKey verifies setup manifests; tests replace it with an ephemeral key
+	setupPublicKey = mustParseSetupPublicKey(setupPublicKeyPEM)
 
-// setupManifest is the outer signed manifest file served at /manifest.json
-type setupManifest struct {
-	Payload string `json:"payload"`
-	Signature string `json:"signature"`
-}
+	// errExtractTooLarge marks a tar stream that read past the extraction byte limit
+	errExtractTooLarge = errors.New("version archive exceeds the extraction byte limit")
 
-// setupPayload is the signed manifest payload, with each year's archives keyed by platform
-type setupPayload struct {
-	Algorithm string `json:"algorithm"`
-	Years map[string]map[string]setupYear `json:"years"`
-}
+	// errSetupDownloadTooLarge marks a setup download that read past its byte limit
+	errSetupDownloadTooLarge = errors.New("setup download exceeds its byte limit")
 
-// setupPlatformKey names this Orbiter's platform the way the setup manifest and domain do, so it installs its own client archives
-func setupPlatformKey() (string, error) {
-	if runtime.GOARCH == "amd64" {
-		switch runtime.GOOS {
-		case "windows":
-			return "win-x64", nil
-		case "linux":
-			return "linux-x64", nil
-		}
+	// setupClient is the HTTP client used for setup domain requests, with a timeout so a stalled server can't hold the download open forever
+	setupClient = &http.Client{
+		Timeout: setupRequestTimeout,
 	}
-
-	return "", fmt.Errorf("no setup client archives for %s/%s", runtime.GOOS, runtime.GOARCH)
-}
-
-// setupYear describes one year's compressed client archive
-type setupYear struct {
-	Version string `json:"version"`
-	Size int64 `json:"size"`
-	Hash string `json:"hash"`
-}
-
-func parseSetupPublicKey(data []byte) (*ecdsa.PublicKey, error) {
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, errors.New("setup public key is not PEM encoded")
-	}
-
-	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("parse setup public key: %w", err)
-	}
-
-	key, ok := parsed.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, errors.New("setup public key is not an ECDSA public key")
-	}
-
-	if key.Curve != elliptic.P256() {
-		return nil, errors.New("setup public key must use the P-256 curve")
-	}
-
-	return key, nil
-}
-
-func mustParseSetupPublicKey(data []byte) *ecdsa.PublicKey {
-	key, err := parseSetupPublicKey(data)
-	if err != nil {
-		panic(err)
-	}
-
-	return key
-}
+)
 
 // checkVersion refuses a version that isn't a plain name, so it can't escape the Versions directory
 func checkVersion(version string) error {
@@ -140,44 +117,6 @@ func checkVersion(version string) error {
 	}
 
 	return nil
-}
-
-var (
-	// errExtractTooLarge marks a tar stream that read past the extraction byte limit
-	errExtractTooLarge = errors.New("version archive exceeds the extraction byte limit")
-
-	// errSetupDownloadTooLarge marks a setup download that read past its byte limit
-	errSetupDownloadTooLarge = errors.New("setup download exceeds its byte limit")
-)
-
-// limitReader reads at most remaining bytes and reports its limit error rather than EOF once the stream goes past them, so a truncated archive or download can't look complete
-type limitReader struct {
-	r io.Reader
-	remaining int64
-	exceeded bool
-	err error
-}
-
-func (l *limitReader) Read(p []byte) (int, error) {
-	if int64(len(p)) > l.remaining+1 {
-		p = p[:l.remaining+1]
-	}
-
-	n, err := l.r.Read(p)
-	l.remaining -= int64(n)
-
-	if l.remaining < 0 {
-		l.exceeded = true
-
-		return 0, l.err
-	}
-
-	return n, err
-}
-
-// setupClient is the HTTP client used for setup domain requests, with a timeout so a stalled server can't hold the download open forever
-var setupClient = &http.Client{
-	Timeout: setupRequestTimeout,
 }
 
 // extractVersionLimited writes a tar stream's contents into dir, which is rooted so entries such as ../x can't write outside it, with explicit limits on the tar stream's total bytes and entry count
@@ -189,12 +128,13 @@ func extractVersionLimited(r io.Reader, dir string, maxBytes int64, maxEntries i
 
 	defer root.Close()
 
+	var entries int
+
 	limited := &limitReader{
 		r: r,
 		remaining: maxBytes,
 		err: errExtractTooLarge,
 	}
-	entries := 0
 
 	for tr := tar.NewReader(limited); ; {
 		header, err := tr.Next()
@@ -211,6 +151,7 @@ func extractVersionLimited(r io.Reader, dir string, maxBytes int64, maxEntries i
 		}
 
 		entries++
+
 		if entries > maxEntries {
 			return fmt.Errorf("version archive has more than %d entries", maxEntries)
 		}
@@ -256,6 +197,69 @@ func extractVersion(r io.Reader, dir string) error {
 	return extractVersionLimited(r, dir, maxExtractBytes, maxExtractEntries)
 }
 
+func (l *limitReader) Read(p []byte) (int, error) {
+	if int64(len(p)) > l.remaining+1 {
+		p = p[:l.remaining+1]
+	}
+
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+
+	if l.remaining < 0 {
+		l.exceeded = true
+
+		return 0, l.err
+	}
+
+	return n, err
+}
+
+func parseSetupPublicKey(data []byte) (*ecdsa.PublicKey, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, errors.New("setup public key is not PEM encoded")
+	}
+
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse setup public key: %w", err)
+	}
+
+	key, ok := parsed.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, errors.New("setup public key is not an ECDSA public key")
+	}
+
+	if key.Curve != elliptic.P256() {
+		return nil, errors.New("setup public key must use the P-256 curve")
+	}
+
+	return key, nil
+}
+
+func mustParseSetupPublicKey(data []byte) *ecdsa.PublicKey {
+	key, err := parseSetupPublicKey(data)
+	if err != nil {
+		panic(err)
+	}
+
+	return key
+}
+
+// setupPlatformKey names this Orbiter's platform the way the setup manifest and domain do, so it installs its own client archives
+func setupPlatformKey() (string, error) {
+	if runtime.GOARCH == "amd64" {
+		switch runtime.GOOS {
+		case "windows":
+			return "win-x64", nil
+		case "linux":
+			return "linux-x64", nil
+		}
+	}
+
+	return "", fmt.Errorf("no setup client archives for %s/%s", runtime.GOOS, runtime.GOARCH)
+}
+
 // setupURL returns an absolute setup domain; a domain with a scheme, such as http://localhost:63488 for dev, is used as it is. Plain HTTP is refused unless it points at loopback
 func setupURL(domain string) (string, error) {
 	if !strings.Contains(domain, "://") {
@@ -274,22 +278,36 @@ func setupURL(domain string) (string, error) {
 	return domain, nil
 }
 
-// versionInstalled reports whether a version directory holds a finished install. A directory installed before the marker existed is still usable when its Studio executable is there
-func versionInstalled(version string) bool {
-	dir := versionPathStart + version
-
-	if _, err := os.Stat(filepath.Join(dir, setupCompleteMarker)); err == nil {
-		return true
+// setupYearEntry validates a manifest year entry and returns it
+func setupYearEntry(payload setupPayload, year, platform string) (setupYear, error) {
+	entry, ok := payload.Years[year][platform]
+	if !ok {
+		return setupYear{}, fmt.Errorf("setup manifest has no %s entry for %s", year, platform)
 	}
 
-	_, err := os.Stat(filepath.Join(dir, exeName))
+	if err := checkVersion(entry.Version); err != nil {
+		return setupYear{}, err
+	}
 
-	return err == nil
+	if entry.Size <= 0 {
+		return setupYear{}, fmt.Errorf("setup manifest size for %s must be positive", year)
+	}
+
+	if entry.Size > maxSetupDownloadBytes {
+		return setupYear{}, fmt.Errorf("setup manifest size for %s exceeds %d bytes: %w", year, maxSetupDownloadBytes, errSetupDownloadTooLarge)
+	}
+
+	if !setupHashPattern.MatchString(entry.Hash) {
+		return setupYear{}, fmt.Errorf("setup manifest hash for %s is not 64 lowercase hex characters", year)
+	}
+
+	return entry, nil
 }
 
 // verifySetupManifest verifies the ECDSA signature over the exact payload bytes and parses the payload
 func verifySetupManifest(data []byte, pub *ecdsa.PublicKey) (setupPayload, error) {
 	var manifest setupManifest
+
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return setupPayload{}, fmt.Errorf("decode manifest: %w", err)
 	}
@@ -304,12 +322,12 @@ func verifySetupManifest(data []byte, pub *ecdsa.PublicKey) (setupPayload, error
 		return setupPayload{}, fmt.Errorf("decode manifest signature: %w", err)
 	}
 
-	digest := sha256.Sum256(payloadBytes)
-	if !ecdsa.VerifyASN1(pub, digest[:], signature) {
+	if digest := sha256.Sum256(payloadBytes); !ecdsa.VerifyASN1(pub, digest[:], signature) {
 		return setupPayload{}, errors.New("invalid setup manifest signature")
 	}
 
 	var payload setupPayload
+
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
 		return setupPayload{}, fmt.Errorf("decode manifest payload JSON: %w", err)
 	}
@@ -351,30 +369,17 @@ func fetchSetupManifest(baseURL string, pub *ecdsa.PublicKey) (setupPayload, err
 	return payload, nil
 }
 
-// setupYearEntry validates a manifest year entry and returns it
-func setupYearEntry(payload setupPayload, year, platform string) (setupYear, error) {
-	entry, ok := payload.Years[year][platform]
-	if !ok {
-		return setupYear{}, fmt.Errorf("setup manifest has no %s entry for %s", year, platform)
+// versionInstalled reports whether a version directory holds a finished install. A directory installed before the marker existed is still usable when its Studio executable is there
+func versionInstalled(version string) bool {
+	dir := versionPathStart + version
+
+	if _, err := os.Stat(filepath.Join(dir, setupCompleteMarker)); err == nil {
+		return true
 	}
 
-	if err := checkVersion(entry.Version); err != nil {
-		return setupYear{}, err
-	}
+	_, err := os.Stat(filepath.Join(dir, exeName))
 
-	if entry.Size <= 0 {
-		return setupYear{}, fmt.Errorf("setup manifest size for %s must be positive", year)
-	}
-
-	if entry.Size > maxSetupDownloadBytes {
-		return setupYear{}, fmt.Errorf("setup manifest size for %s exceeds %d bytes: %w", year, maxSetupDownloadBytes, errSetupDownloadTooLarge)
-	}
-
-	if !setupHashPattern.MatchString(entry.Hash) {
-		return setupYear{}, fmt.Errorf("setup manifest hash for %s is not 64 lowercase hex characters", year)
-	}
-
-	return entry, nil
+	return err == nil
 }
 
 // installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it
@@ -405,6 +410,7 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 	Log(c.InPurple("Get successful, downloading and extracting..."))
 
 	versionsDir := filepath.Dir(versionDir)
+
 	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
 		return fmt.Errorf("create versions directory: %w", err)
 	}
@@ -415,6 +421,7 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 	}
 
 	archivePath := archiveFile.Name()
+
 	defer os.Remove(archivePath)
 
 	archive := &limitReader{
@@ -422,7 +429,6 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 		remaining: maxSetupDownloadBytes,
 		err: errSetupDownloadTooLarge,
 	}
-
 	hasher := sha3.New256()
 
 	written, err := io.Copy(io.MultiWriter(archiveFile, hasher), archive)
@@ -438,26 +444,22 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 
 	if written != entry.Size {
 		archiveFile.Close()
-
 		return fmt.Errorf("setup archive size %d does not match manifest size %d", written, entry.Size)
 	}
 
 	if hex.EncodeToString(hasher.Sum(nil)) != entry.Hash {
 		archiveFile.Close()
-
 		return errors.New("setup archive hash does not match manifest hash")
 	}
 
 	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
 		archiveFile.Close()
-
 		return fmt.Errorf("rewind setup archive: %w", err)
 	}
 
 	gz, err := gzip.NewReader(archiveFile)
 	if err != nil {
 		archiveFile.Close()
-
 		return fmt.Errorf("create gzip reader: %w", err)
 	}
 
@@ -553,7 +555,6 @@ func LoadFromSetup(domain string) (string, error) {
 	}
 
 	ver := entry.Version
-
 	if !versionInstalled(ver) {
 		Log(c.InPurple(fmt.Sprintf("Version %s not found, downloading from %s...", ver, domain)))
 		return ver, installSetupEntry(baseURL, platform, entry)

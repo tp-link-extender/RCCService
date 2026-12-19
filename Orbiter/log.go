@@ -19,6 +19,9 @@ type stdLogWriter struct {
 // logTimeFormat is the timestamp layout every Orbiter log line uses, matching the MercuryCore services: 2026-12-08 22:09:11
 const logTimeFormat = "2006-01-02 15:04:05"
 
+// fatalCleanup runs before Fatal exits, so spawned RCC instances don't outlive the Orbiter
+var fatalCleanup func()
+
 func init() {
 	// the standard library logger's own flags can only stamp dates with slashes, so its lines are restamped by Log instead
 	log.SetFlags(0)
@@ -28,14 +31,6 @@ func init() {
 // Hey, Go date formatting isn't so bad
 func Log(txt string) {
 	fmt.Println(time.Now().Format(logTimeFormat), txt)
-}
-
-// fatalCleanup runs before Fatal exits, so spawned RCC instances don't outlive the Orbiter
-var fatalCleanup func()
-
-// setFatalCleanup registers the cleanup Fatal runs before exiting
-func setFatalCleanup(cleanup func()) {
-	fatalCleanup = cleanup
 }
 
 // so that I don't have to write this every time
@@ -58,6 +53,11 @@ func newStdLogWriter() *stdLogWriter {
 	return &stdLogWriter{
 		emit: Log,
 	}
+}
+
+// setFatalCleanup registers the cleanup Fatal runs before exiting
+func setFatalCleanup(cleanup func()) {
+	fatalCleanup = cleanup
 }
 
 func (w *stdLogWriter) Write(p []byte) (int, error) {

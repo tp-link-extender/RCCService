@@ -119,6 +119,39 @@ func TestHostScriptMapOverrideIsVerbatim(t *testing.T) {
 	}
 }
 
+func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
+	const location string = "https://example.com/café/ma\"p\n.rbxl"
+
+	script := hostScriptFor(config{
+		Domain: "mercs.dev",
+		MapLocation: location,
+		MapOverride: true,
+	}, serveLoadscript, 42, "tok")
+	if !strings.Contains(script, "game:Load("+luaQuote(location)+")") {
+		t.Errorf("host script does not carry the Lua-quoted map location:\n%s", script)
+	}
+
+	if strings.Contains(script, `\u00e9`) || strings.Contains(script, `\x`) {
+		t.Errorf("host script contains a Go-only escape for the map location:\n%s", script)
+	}
+}
+
+func TestHostScriptRejectsUnsafeBaseURLFromServe(t *testing.T) {
+	const injected string = `local url = "https://" .. "evil.example.com; os.execute('x')"
+Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
+
+	script := hostScriptFor(config{
+		Domain: "mercs.dev",
+	}, injected, 42, "tok")
+	if strings.Contains(script, "evil.example.com") || strings.Contains(script, "os.execute") {
+		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
+	}
+
+	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42"`) {
+		t.Errorf("host script did not fall back to the configured domain:\n%s", script)
+	}
+}
+
 func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 	script := hostScriptFor(config{
 		Domain: "fallback.dev",
@@ -156,7 +189,6 @@ func TestLuaQuoteEscapesForLua51(t *testing.T) {
 
 	for _, tc := range cases {
 		got := luaQuote(tc.in)
-
 		if got != tc.want {
 			t.Errorf("luaQuote(%q) = %s, want %s", tc.in, got, tc.want)
 		}
@@ -164,39 +196,5 @@ func TestLuaQuoteEscapesForLua51(t *testing.T) {
 		if strings.Contains(got, `\u`) || strings.Contains(got, `\x`) {
 			t.Errorf("luaQuote(%q) used a Go-only escape: %s", tc.in, got)
 		}
-	}
-}
-
-func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
-	location := "https://example.com/café/ma\"p\n.rbxl"
-	script := hostScriptFor(config{
-		Domain: "mercs.dev",
-		MapLocation: location,
-		MapOverride: true,
-	}, serveLoadscript, 42, "tok")
-
-	if !strings.Contains(script, "game:Load("+luaQuote(location)+")") {
-		t.Errorf("host script does not carry the Lua-quoted map location:\n%s", script)
-	}
-
-	if strings.Contains(script, `\u00e9`) || strings.Contains(script, `\x`) {
-		t.Errorf("host script contains a Go-only escape for the map location:\n%s", script)
-	}
-}
-
-func TestHostScriptRejectsUnsafeBaseURLFromServe(t *testing.T) {
-	injected := `local url = "https://" .. "evil.example.com; os.execute('x')"
-Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
-
-	script := hostScriptFor(config{
-		Domain: "mercs.dev",
-	}, injected, 42, "tok")
-
-	if strings.Contains(script, "evil.example.com") || strings.Contains(script, "os.execute") {
-		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
-	}
-
-	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42"`) {
-		t.Errorf("host script did not fall back to the configured domain:\n%s", script)
 	}
 }

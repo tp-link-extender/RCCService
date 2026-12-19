@@ -17,14 +17,6 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// certLogger is certmagic's logger, with timestamps in Log's format instead of certmagic's default epoch-float encoding, which is how its lines otherwise stand out from every other Orbiter line
-func certLogger(w io.Writer) *zap.Logger {
-	encConfig := zap.NewProductionEncoderConfig()
-	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout(logTimeFormat)
-
-	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
-}
-
 const (
 	// httpIdleTimeout closes idle keep-alive connections that aren't carrying a status stream
 	httpIdleTimeout = 60 * time.Second
@@ -32,6 +24,14 @@ const (
 	// maxHTTPHeaderBytes bounds request headers on the Orbiter's listeners
 	maxHTTPHeaderBytes = 64 << 10
 )
+
+// certLogger is certmagic's logger, with timestamps in Log's format instead of certmagic's default epoch-float encoding, which is how its lines otherwise stand out from every other Orbiter line
+func certLogger(w io.Writer) *zap.Logger {
+	encConfig := zap.NewProductionEncoderConfig()
+	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout(logTimeFormat)
+
+	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
+}
 
 // newHTTPServer wraps a handler with a header deadline, idle timeout and header size cap, so a slow or idle client can't hold a connection open forever. There's no read body or write deadline, as large pings/render scripts can be slow to arrive and status streams stay open for as long as a server is starting
 func newHTTPServer(h http.Handler) *http.Server {
@@ -47,6 +47,7 @@ func newHTTPServer(h http.Handler) *http.Server {
 func servePublic(o *orbiter, cfg config) {
 	if cfg.Dev {
 		Log(c.InCyan("~ Public status server is up on " + publicAddr + " ~"))
+
 		srv := newHTTPServer(o.publicMux())
 		srv.Addr = publicAddr
 
@@ -83,10 +84,12 @@ func main() {
 	setFatalCleanup(o.pool.shutdown)
 
 	signals := make(chan os.Signal, 1)
+
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
 		sig := <-signals
+
 		Log(c.InYellow("Received " + sig.String() + ", shutting down RCC instances..."))
 		o.pool.shutdown()
 		os.Exit(0)
