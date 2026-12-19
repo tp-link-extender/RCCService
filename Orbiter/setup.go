@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -76,14 +77,23 @@ type setupManifest struct {
 // setupPayload is the signed manifest payload
 type setupPayload struct {
 	Algorithm string `json:"algorithm"`
-	Years map[string]setupYear `json:"years"`
+	Years map[string]map[string]setupYear `json:"years"`
 }
 
-// setupYear describes one year's compressed client archive
+// setupYear describes one year's compressed client archive for a platform
 type setupYear struct {
 	Version string `json:"version"`
 	Size int64 `json:"size"`
 	Hash string `json:"hash"`
+}
+
+// setupClientPlatform matches the platform names used by the Setup Deployer and Launcher
+func setupClientPlatform() string {
+	if runtime.GOOS == "windows" {
+		return "win-x64"
+	}
+
+	return "linux-x64"
 }
 
 func parseSetupPublicKey(data []byte) (*ecdsa.PublicKey, error) {
@@ -336,15 +346,21 @@ func fetchSetupManifest(baseURL string, pub *ecdsa.PublicKey) (setupPayload, err
 	return payload, nil
 }
 
-// setupYearEntry validates a manifest year entry and returns it
+// setupYearEntry validates the manifest entry for a year on the host platform
 func setupYearEntry(payload setupPayload, year string) (setupYear, error) {
-	entry, ok := payload.Years[year]
+	platforms, ok := payload.Years[year]
 	if !ok {
 		return setupYear{}, fmt.Errorf("setup manifest has no %s entry", year)
 	}
 
+	platform := setupClientPlatform()
+	entry, ok := platforms[platform]
+	if !ok {
+		return setupYear{}, fmt.Errorf("setup manifest has no %s/%s entry", year, platform)
+	}
+
 	if err := checkVersion(entry.Version); err != nil {
-		return setupYear{}, err
+		return setupYear{}, fmt.Errorf("setup manifest entry %s/%s: %w", year, platform, err)
 	}
 
 	if entry.Size <= 0 {
@@ -372,7 +388,7 @@ func installSetupEntry(baseURL string, entry setupYear) error {
 		return fmt.Errorf("client version %s is already installed", version)
 	}
 
-	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s", baseURL, setupClientYear, version))
+	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s/%s", baseURL, setupClientYear, setupClientPlatform(), version))
 	if err != nil {
 		return fmt.Errorf("get version from setup: %w", err)
 	}
