@@ -182,9 +182,7 @@ func TestLoadFromSetupRejectsBadVersionReplies(t *testing.T) {
 	key := useTestSetupKey(t)
 	manifest := signSetupPayload(t, key, setupPayload{
 		Algorithm: "sha3-256",
-		Years: map[string]setupYear{
-			"2013": {Version: "../evil", Size: 10, Hash: strings.Repeat("a", 64)},
-		},
+		Years: testYears(setupYear{Version: "../evil", Size: 10, Hash: strings.Repeat("a", 64)}),
 	})
 
 	escaping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -299,15 +297,63 @@ func setupYearForArchive(version string, archive []byte) setupYear {
 	}
 }
 
+// testYears puts one 2013 entry under this platform's key, as the setup manifest does
+func testYears(entry setupYear) map[string]map[string]setupYear {
+	platform, err := setupPlatformKey()
+	if err != nil {
+		panic(err)
+	}
+
+	return map[string]map[string]setupYear{"2013": {platform: entry}}
+}
+
+// testArchivePath is where the setup domain serves the 1.2.3 test archive for this platform
+func testArchivePath() string {
+	platform, err := setupPlatformKey()
+	if err != nil {
+		panic(err)
+	}
+
+	return "/2013/" + platform + "/1.2.3"
+}
+
 func signedManifestFor(t *testing.T, key *ecdsa.PrivateKey, version string, archive []byte) []byte {
 	t.Helper()
 
 	return signSetupPayload(t, key, setupPayload{
 		Algorithm: "sha3-256",
-		Years: map[string]setupYear{
-			"2013": setupYearForArchive(version, archive),
+		Years:     testYears(setupYearForArchive(version, archive)),
+	})
+}
+
+func TestLoadFromSetupRequiresThisPlatformsEntry(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	key := useTestSetupKey(t)
+	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
+	manifest := signSetupPayload(t, key, setupPayload{
+		Algorithm: "sha3-256",
+		Years: map[string]map[string]setupYear{
+			"2013": {"other-platform": setupYearForArchive("1.2.3", archive)},
 		},
 	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manifest.json" {
+			http.NotFound(w, r)
+			return
+		}
+
+		w.Write(manifest)
+	}))
+
+	defer srv.Close()
+
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "has no 2013 entry") {
+		t.Errorf("LoadFromSetup accepted a manifest without this platform's entry: %v", err)
+	}
+
+	assertNoSetupLeftovers(t)
 }
 
 // setupServer serves a signed manifest at /manifest.json and an archive at /2013/<version>, like the setup domain
@@ -321,7 +367,7 @@ func setupServer(t *testing.T, archive []byte) *httptest.Server {
 		switch r.URL.Path {
 		case "/manifest.json":
 			w.Write(manifest)
-		case "/2013/1.2.3":
+		case testArchivePath():
 			w.Write(archive)
 		default:
 			http.NotFound(w, r)
@@ -436,7 +482,7 @@ func TestLoadFromSetupDownloadsOnce(t *testing.T) {
 		switch r.URL.Path {
 		case "/manifest.json":
 			w.Write(manifest)
-		case "/2013/1.2.3":
+		case testArchivePath():
 			downloads.Add(1)
 			w.Write(archive)
 		default:
@@ -560,9 +606,7 @@ func TestLoadFromSetupRejectsWrongAlgorithm(t *testing.T) {
 	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
 	manifest := signSetupPayload(t, key, setupPayload{
 		Algorithm: "sha256",
-		Years: map[string]setupYear{
-			"2013": setupYearForArchive("1.2.3", archive),
-		},
+		Years: testYears(setupYearForArchive("1.2.3", archive)),
 	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -600,7 +644,7 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 			switch r.URL.Path {
 			case "/manifest.json":
 				w.Write(manifest)
-			case "/2013/1.2.3":
+			case testArchivePath():
 				w.Write(tampered)
 			default:
 				http.NotFound(w, r)
@@ -626,16 +670,14 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 
 		manifest := signSetupPayload(t, key, setupPayload{
 			Algorithm: "sha3-256",
-			Years: map[string]setupYear{
-				"2013": entry,
-			},
+			Years: testYears(entry),
 		})
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/manifest.json":
 				w.Write(manifest)
-			case "/2013/1.2.3":
+			case testArchivePath():
 				w.Write(archive)
 			default:
 				http.NotFound(w, r)

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -73,10 +74,24 @@ type setupManifest struct {
 	Signature string `json:"signature"`
 }
 
-// setupPayload is the signed manifest payload
+// setupPayload is the signed manifest payload, with each year's archives keyed by platform
 type setupPayload struct {
 	Algorithm string `json:"algorithm"`
-	Years map[string]setupYear `json:"years"`
+	Years map[string]map[string]setupYear `json:"years"`
+}
+
+// setupPlatformKey names this Orbiter's platform the way the setup manifest and domain do, so it installs its own client archives
+func setupPlatformKey() (string, error) {
+	if runtime.GOARCH == "amd64" {
+		switch runtime.GOOS {
+		case "windows":
+			return "win-x64", nil
+		case "linux":
+			return "linux-x64", nil
+		}
+	}
+
+	return "", fmt.Errorf("no setup client archives for %s/%s", runtime.GOOS, runtime.GOARCH)
 }
 
 // setupYear describes one year's compressed client archive
@@ -337,10 +352,10 @@ func fetchSetupManifest(baseURL string, pub *ecdsa.PublicKey) (setupPayload, err
 }
 
 // setupYearEntry validates a manifest year entry and returns it
-func setupYearEntry(payload setupPayload, year string) (setupYear, error) {
-	entry, ok := payload.Years[year]
+func setupYearEntry(payload setupPayload, year, platform string) (setupYear, error) {
+	entry, ok := payload.Years[year][platform]
 	if !ok {
-		return setupYear{}, fmt.Errorf("setup manifest has no %s entry", year)
+		return setupYear{}, fmt.Errorf("setup manifest has no %s entry for %s", year, platform)
 	}
 
 	if err := checkVersion(entry.Version); err != nil {
@@ -363,7 +378,7 @@ func setupYearEntry(payload setupPayload, year string) (setupYear, error) {
 }
 
 // installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it
-func installSetupEntry(baseURL string, entry setupYear) error {
+func installSetupEntry(baseURL, platform string, entry setupYear) error {
 	version := entry.Version
 	versionDir := versionPathStart + version
 
@@ -372,7 +387,7 @@ func installSetupEntry(baseURL string, entry setupYear) error {
 		return fmt.Errorf("client version %s is already installed", version)
 	}
 
-	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s", baseURL, setupClientYear, version))
+	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s/%s", baseURL, setupClientYear, platform, version))
 	if err != nil {
 		return fmt.Errorf("get version from setup: %w", err)
 	}
@@ -493,12 +508,17 @@ func InstallSetup(domain, version string) error {
 		return err
 	}
 
+	platform, err := setupPlatformKey()
+	if err != nil {
+		return err
+	}
+
 	payload, err := fetchSetupManifest(baseURL, setupPublicKey)
 	if err != nil {
 		return err
 	}
 
-	entry, err := setupYearEntry(payload, setupClientYear)
+	entry, err := setupYearEntry(payload, setupClientYear, platform)
 	if err != nil {
 		return err
 	}
@@ -507,7 +527,7 @@ func InstallSetup(domain, version string) error {
 		return fmt.Errorf("setup manifest version %q does not match requested version %q", entry.Version, version)
 	}
 
-	return installSetupEntry(baseURL, entry)
+	return installSetupEntry(baseURL, platform, entry)
 }
 
 // LoadFromSetup returns the 2013 client version the signed setup manifest serves, installing it if it isn't here yet
@@ -517,12 +537,17 @@ func LoadFromSetup(domain string) (string, error) {
 		return "", err
 	}
 
+	platform, err := setupPlatformKey()
+	if err != nil {
+		return "", err
+	}
+
 	payload, err := fetchSetupManifest(baseURL, setupPublicKey)
 	if err != nil {
 		return "", err
 	}
 
-	entry, err := setupYearEntry(payload, setupClientYear)
+	entry, err := setupYearEntry(payload, setupClientYear, platform)
 	if err != nil {
 		return "", err
 	}
@@ -531,7 +556,7 @@ func LoadFromSetup(domain string) (string, error) {
 
 	if !versionInstalled(ver) {
 		Log(c.InPurple(fmt.Sprintf("Version %s not found, downloading from %s...", ver, domain)))
-		return ver, installSetupEntry(baseURL, entry)
+		return ver, installSetupEntry(baseURL, platform, entry)
 	}
 
 	Log(c.InGreen(fmt.Sprintf("Version %s already exists, skipping download", ver)))
