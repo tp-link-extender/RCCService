@@ -2,13 +2,23 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
 
+func testStudioPath(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "content"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, exeName)
+}
+
 func TestWriteStudioServeFileIsPrivateAndCarriesTheURL(t *testing.T) {
-	path, err := writeStudioServeFile(t.TempDir(), studioServeScript(42, "deadbeef"))
+	path, err := writeStudioServeFile(testStudioPath(t), studioServeScript(42, "deadbeef"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,34 +56,38 @@ func TestStudioScriptArgEscapesPathsForLua(t *testing.T) {
 
 func TestStudioArgvKeepsTheServeTokenOutOfArgv(t *testing.T) {
 	token := "super-secret-serve-token"
-	path, err := writeStudioServeFile(t.TempDir(), studioServeScript(42, token))
+	exePath := testStudioPath(t)
+	path, err := writeStudioServeFile(exePath, studioServeScript(42, token))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	defer os.Remove(path)
 
-	argv := studioArgv(exeName, path)
+	argv := studioArgv(exePath, path)
 
 	if strings.Contains(strings.Join(argv, " "), token) {
 		t.Errorf("argv carries the serve token: %v", argv)
 	}
 
-	if !strings.Contains(argv[len(argv)-1], "studio-serve-") {
-		t.Errorf("argv does not load the serve script file: %v", argv)
+	if filepath.Dir(path) != filepath.Join(filepath.Dir(exePath), "content") {
+		t.Errorf("bootstrap outside Studio's content folder: %s", path)
+	}
+	if want := `dofile("rbxasset://` + filepath.Base(path) + `")`; argv[len(argv)-1] != want {
+		t.Errorf("argv = %v, want asset script %s", argv, want)
 	}
 
 	if runtime.GOOS == "windows" {
-		if len(argv) != 3 || argv[0] != exeName {
+		if len(argv) != 3 || argv[0] != exePath {
 			t.Errorf("on Windows argv should start with the exe directly: %v", argv)
 		}
-	} else if len(argv) != 4 || argv[0] != "wine" || argv[1] != exeName {
+	} else if len(argv) != 4 || argv[0] != "wine" || argv[1] != exePath {
 		t.Errorf("off Windows argv should be prefixed with wine: %v", argv)
 	}
 }
 
 func TestStopRemovesTheStudioServeFile(t *testing.T) {
-	path, err := writeStudioServeFile(t.TempDir(), studioServeScript(7, "tok"))
+	path, err := writeStudioServeFile(testStudioPath(t), studioServeScript(7, "tok"))
 	if err != nil {
 		t.Fatal(err)
 	}

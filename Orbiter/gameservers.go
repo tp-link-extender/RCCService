@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -393,7 +394,8 @@ func studioServeScript(id int, token string) string {
 
 // studioArgv builds Studio's command line, loading its script through a private file so the serve token stays out of argv
 func studioArgv(exePath, serveFile string) []string {
-	argv := []string{exePath, "-script", studioScriptArg(serveFile)}
+	// Studio resolves dofile through ContentProvider, which treats bare paths as cache keys.
+	argv := []string{exePath, "-script", studioScriptArg("rbxasset://" + filepath.Base(serveFile))}
 
 	if runtime.GOOS != "windows" {
 		argv = append([]string{"wine"}, argv...)
@@ -402,8 +404,9 @@ func studioArgv(exePath, serveFile string) []string {
 	return argv
 }
 
-// writeStudioServeFile writes a Lua snippet to a private 0600 temp file in dir and returns its path
-func writeStudioServeFile(dir, script string) (string, error) {
+// writeStudioServeFile places the bootstrap in this Studio version's local asset folder.
+func writeStudioServeFile(exePath, script string) (string, error) {
+	dir := filepath.Join(filepath.Dir(exePath), "content")
 	f, err := os.CreateTemp(dir, "studio-serve-*.lua")
 	if err != nil {
 		return "", fmt.Errorf("create serve script file: %w", err)
@@ -462,8 +465,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	// the file lives in the working directory so its relative path resolves in Studio under Wine too, where Unix absolute temp paths may not map
-	serveFile, err := writeStudioServeFile(".", studioServeScript(id, token))
+	serveFile, err := writeStudioServeFile(exePath, studioServeScript(id, token))
 	if err != nil {
 		o.removeServeScript(id, token)
 		relay.close()
