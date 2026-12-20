@@ -56,6 +56,7 @@ type (
 	job struct {
 		id, kind string // "render" or "host"
 		instance *rccInstance // guarded by pool.mu
+		renderFinished bool // terminal callback received, guarded by pool.mu
 		stopRenew chan struct{}
 		stopOnce, closeOnce sync.Once
 	}
@@ -441,7 +442,14 @@ func (p *pool) freeRenderJob(j *job) {
 
 // freeRenderSlot frees a render job's slot once its render has finished
 func (p *pool) freeRenderSlot(id string) {
-	p.freeRenderJob(p.getJob("render", id))
+	p.mu.Lock()
+	j := p.jobs[jobKey("render", id)]
+	if j != nil {
+		j.renderFinished = true
+	}
+	p.mu.Unlock()
+
+	p.freeRenderJob(j)
 }
 
 // rccArgv is the command line that starts an RCC instance on a port
@@ -938,8 +946,16 @@ func (p *pool) Submit(id, kind, soap string) error {
 		return fail(err)
 	}
 
-	// a close during OpenJobEx removed the job from the pool while RCC still started it, so close the RCC job too
-	if p.getJob(kind, id) != j {
+	// BatchJobEx can deliver its terminal callback before the SOAP reply.
+	// Only an explicit close or a lost job needs orphan cleanup.
+	p.mu.Lock()
+	finished := j.renderFinished
+	active := p.jobs[key] == j
+	p.mu.Unlock()
+	if finished {
+		return nil
+	}
+	if !active {
 		p.closeJobOn(instance, id)
 		return fail(errors.New("job " + id + " was closed before it started"))
 	}

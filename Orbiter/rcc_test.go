@@ -883,6 +883,35 @@ func TestSubmitRegistersJobOnInstance(t *testing.T) {
 	}
 }
 
+func TestSubmitRenderFinishedBeforeSOAPReply(t *testing.T) {
+	started := make(chan struct{})
+	reply := make(chan struct{})
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/OpenJobEx" {
+			close(started)
+			<-reply
+		} else {
+			t.Errorf("unexpected SOAP action after render finished: %s", call.action)
+		}
+		w.Write([]byte("ok"))
+	})
+
+	result := make(chan error, 1)
+	go func() {
+		result <- p.Submit("job1", "render", "<soap/>")
+	}()
+	<-started
+	p.freeRenderSlot("job1")
+	close(reply)
+
+	if err := <-result; err != nil {
+		t.Errorf("finished render returned a startup error: %v", err)
+	}
+	if p.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
+		t.Error("finished render still holds a slot")
+	}
+}
+
 func TestSubmitClosedWhileStartingClosesStartedJob(t *testing.T) {
 	for _, kind := range []string{"host", "render"} {
 		t.Run(kind, func(t *testing.T) {
