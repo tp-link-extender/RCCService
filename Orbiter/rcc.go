@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -313,7 +313,7 @@ func (p *pool) allocPort() (int, error) {
 		}
 
 		// if we're able to bind the port, it's free - RCC should be able to grab it
-		conn, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		conn, err := portProbe.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
 			continue
 		}

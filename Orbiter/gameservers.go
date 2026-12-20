@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -77,9 +76,7 @@ const (
 
 // CheckServerUp reports whether a UDP port is already in use, by trying to bind it
 func CheckServerUp(port int) bool {
-	conn, err := net.ListenUDP(proto, &net.UDPAddr{
-		Port: port,
-	})
+	conn, err := portProbe.ListenPacket(context.Background(), proto, fmt.Sprintf(":%d", port))
 	if err != nil {
 		return true
 	}
