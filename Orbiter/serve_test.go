@@ -58,7 +58,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42")`) {
+	if !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42&serverTicket=abc123")`) {
 		t.Errorf("composed script does not load the serve script's map")
 	}
 
@@ -66,6 +66,14 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 		if strings.Contains(script, p) {
 			t.Errorf("%s was left in the composed host script", p)
 		}
+	}
+}
+
+func TestHostScriptEscapesPlaceTicket(t *testing.T) {
+	serve := `i:SetPing("https://mercs.dev/game/serverpresence?ticket=a%2Bb%26c%3D",30)`
+	script := hostScriptFor(config{Domain: "mercs.dev"}, serve, 42, "tok")
+	if !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42&serverTicket=a%2Bb%26c%3D")`) {
+		t.Error("map request did not preserve the encoded ticket")
 	}
 }
 
@@ -123,7 +131,7 @@ func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 	script := hostScriptFor(config{
 		Domain: "fallback.dev",
 	}, serveLoadscript, 42, "tok")
-	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42"`) {
+	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42&serverTicket=abc123"`) {
 		t.Errorf("map location did not use the serve script's base")
 	}
 
@@ -196,7 +204,7 @@ Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
 		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
 	}
 
-	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42"`) {
+	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42&serverTicket=abc123"`) {
 		t.Errorf("host script did not fall back to the configured domain:\n%s", script)
 	}
 }
