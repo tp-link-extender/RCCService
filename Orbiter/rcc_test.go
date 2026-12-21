@@ -1075,7 +1075,7 @@ func TestRenewLoopRenewsUntilStopped(t *testing.T) {
 
 	defer mu.Unlock()
 
-	if !strings.Contains(lastBody, "<ns1:jobID>h1</ns1:jobID>") || !strings.Contains(lastBody, "<ns1:renewSeconds>1</ns1:renewSeconds>") {
+	if !strings.Contains(lastBody, "<ns1:jobID>h1</ns1:jobID>") || !strings.Contains(lastBody, "<ns1:expirationInSeconds>1</ns1:expirationInSeconds>") {
 		t.Errorf("renewal body = %q, want the job id and renewal seconds filled in", lastBody)
 	}
 }
