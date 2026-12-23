@@ -1,9 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -15,12 +12,6 @@ import (
 
 	c "github.com/TwiN/go-color"
 )
-
-// serveScript is a place's serve loadscript from the Site, handed to one Studio process
-type serveScript struct {
-	token string
-	body []byte
-}
 
 var (
 	reBaseURL = regexp.MustCompile(`local url = "https://" \.\. "([^"]+)"`) // the serve loadscript sets this up with the Site's Domain
@@ -192,64 +183,4 @@ func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
 	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
 
 	return script, nil
-}
-
-// registerServeScript stores a serve script under a fresh token and returns the token
-func (o *orbiter) registerServeScript(id int, body []byte) (string, error) {
-	b := make([]byte, 16)
-
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate serve token: %w", err)
-	}
-
-	token := hex.EncodeToString(b)
-
-	o.serveMu.Lock()
-
-	o.serves[id] = serveScript{
-		token: token,
-		body: body,
-	}
-
-	o.serveMu.Unlock()
-
-	return token, nil
-}
-
-// removeServeScript forgets a place's serve script, only if it's still the one with token
-func (o *orbiter) removeServeScript(id int, token string) {
-	if token == "" {
-		return
-	}
-
-	o.serveMu.Lock()
-
-	defer o.serveMu.Unlock()
-
-	if cur, ok := o.serves[id]; ok && cur.token == token {
-		delete(o.serves, id)
-	}
-}
-
-// serveRoute serves a Studio process its serve script, to a request that carries the token
-func (o *orbiter) serveRoute(w http.ResponseWriter, r *http.Request) {
-	id, ok := gameserverID(w, r)
-	if !ok {
-		return
-	}
-
-	o.serveMu.RLock()
-
-	s, found := o.serves[id]
-
-	o.serveMu.RUnlock()
-
-	if !found || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("t")), []byte(s.token)) != 1 {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(s.body)
 }

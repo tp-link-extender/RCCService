@@ -17,8 +17,16 @@ func testStudioPath(t *testing.T) string {
 	return filepath.Join(dir, exeName)
 }
 
-func TestWriteStudioServeFileIsPrivateAndCarriesTheURL(t *testing.T) {
-	path, err := writeStudioServeFile(testStudioPath(t), studioServeScript(42, "deadbeef"))
+const testStudioBody = "--rbxsig%dGVzdA==%\nprint(\"signed script\")\n"
+
+func TestStudioRejectsMissingSignatureHeader(t *testing.T) {
+	if _, err := writeStudioServeFile(testStudioPath(t), []byte("<html>error</html>")); err == nil {
+		t.Fatal("accepted an unsigned Site response")
+	}
+}
+
+func TestWriteStudioServeFilePreservesSignedBody(t *testing.T) {
+	path, err := writeStudioServeFile(testStudioPath(t), []byte(testStudioBody))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +47,7 @@ func TestWriteStudioServeFileIsPrivateAndCarriesTheURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := `dofile("http://127.0.0.1:64990/serve/42?t=deadbeef")`
+	want := testStudioBody
 	if string(body) != want {
 		t.Errorf("serve script file = %q, want %q", body, want)
 	}
@@ -57,7 +65,7 @@ func TestStudioScriptArgEscapesPathsForLua(t *testing.T) {
 func TestStudioArgvKeepsTheServeTokenOutOfArgv(t *testing.T) {
 	token := "super-secret-serve-token"
 	exePath := testStudioPath(t)
-	path, err := writeStudioServeFile(exePath, studioServeScript(42, token))
+	path, err := writeStudioServeFile(exePath, []byte(testStudioBody + token))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +79,7 @@ func TestStudioArgvKeepsTheServeTokenOutOfArgv(t *testing.T) {
 	}
 
 	if filepath.Dir(path) != filepath.Join(filepath.Dir(exePath), "content") {
-		t.Errorf("bootstrap outside Studio's content folder: %s", path)
+		t.Errorf("script outside Studio's content folder: %s", path)
 	}
 	if want := `dofile("rbxasset://` + filepath.Base(path) + `")`; argv[len(argv)-1] != want {
 		t.Errorf("argv = %v, want asset script %s", argv, want)
@@ -87,7 +95,7 @@ func TestStudioArgvKeepsTheServeTokenOutOfArgv(t *testing.T) {
 }
 
 func TestStopRemovesTheStudioServeFile(t *testing.T) {
-	path, err := writeStudioServeFile(testStudioPath(t), studioServeScript(7, "tok"))
+	path, err := writeStudioServeFile(testStudioPath(t), []byte(testStudioBody))
 	if err != nil {
 		t.Fatal(err)
 	}

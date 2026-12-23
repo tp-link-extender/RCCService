@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,7 +31,6 @@ type (
 		relay *udpRelay
 		cmd *exec.Cmd // studio only
 		stopFn func() error
-		serveToken string // studio only, the token its serve script is fetched with
 		serveScriptFile string // studio only, the private temp file its -script argument loads
 
 		done chan struct{} // closed once the server has been stopped
@@ -387,12 +387,7 @@ func studioScriptArg(location string) string {
 	return fmt.Sprintf("dofile(%s)", luaQuote(location))
 }
 
-// studioServeScript is the Lua snippet that fetches a place's serve script from the loopback server with its token
-func studioServeScript(id int, token string) string {
-	return studioScriptArg(fmt.Sprintf("http://127.0.0.1:%d/serve/%d?t=%s", loopbackPort, id, token))
-}
-
-// studioArgv builds Studio's command line, loading its script through a private file so the serve token stays out of argv
+// studioArgv builds Studio's command line, loading its script through a private file so the server ticket stays out of argv
 func studioArgv(exePath, serveFile string) []string {
 	// Studio resolves dofile through ContentProvider, which treats bare paths as cache keys.
 	argv := []string{exePath, "-script", studioScriptArg("rbxasset://" + filepath.Base(serveFile))}
@@ -404,8 +399,12 @@ func studioArgv(exePath, serveFile string) []string {
 	return argv
 }
 
-// writeStudioServeFile places the bootstrap in this Studio version's local asset folder.
-func writeStudioServeFile(exePath, script string) (string, error) {
+// writeStudioServeFile places the signed Site response in this Studio version's local asset folder.
+func writeStudioServeFile(exePath string, script []byte) (string, error) {
+	if !bytes.HasPrefix(script, []byte("--rbxsig%")) {
+		return "", fmt.Errorf("missing Studio script signature header")
+	}
+
 	dir := filepath.Join(filepath.Dir(exePath), "content")
 	f, err := os.CreateTemp(dir, "studio-serve-*.lua")
 	if err != nil {
@@ -423,7 +422,7 @@ func writeStudioServeFile(exePath, script string) (string, error) {
 		}
 	}
 
-	if _, err := io.WriteString(f, script); err != nil {
+	if _, err := f.Write(script); err != nil {
 		f.Close()
 		os.Remove(path)
 
@@ -459,15 +458,8 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, fmt.Errorf("fetch serve script: %w", err)
 	}
 
-	token, err := o.registerServeScript(id, scriptBody)
+	serveFile, err := writeStudioServeFile(exePath, scriptBody)
 	if err != nil {
-		relay.close()
-		return nil, err
-	}
-
-	serveFile, err := writeStudioServeFile(exePath, studioServeScript(id, token))
-	if err != nil {
-		o.removeServeScript(id, token)
 		relay.close()
 
 		return nil, fmt.Errorf("write Studio serve script file: %w", err)
@@ -481,7 +473,6 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 
 	if err := cmd.Start(); err != nil {
 		removeServeFile(serveFile)
-		o.removeServeScript(id, token)
 		relay.close()
 
 		return nil, fmt.Errorf("start MercuryStudioBeta.exe: %w", err)
@@ -490,7 +481,6 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	server := newGameserver(id, engineStudio, relay)
 	server.cmd = cmd
 	server.pid = cmd.Process.Pid
-	server.serveToken = token
 	server.serveScriptFile = serveFile
 
 	return server, nil
@@ -666,6 +656,9 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 		return
 	}
 
+	// The listening Studio has read the script. Remove its server ticket from disk.
+	removeServeFile(s.serveScriptFile)
+
 	Log(c.InGreen(fmt.Sprintf("[track] %d network - (port %05d) is up and running", id, port)))
 
 	if s.status() != Running {
@@ -706,8 +699,6 @@ func (o *orbiter) track(s *gameserver, id int) {
 		<-s.done
 		Log(c.InYellow(fmt.Sprintf("[track] %d rcc job - closed", id)))
 	}
-
-	o.removeServeScript(id, s.serveToken)
 
 	// not just setStatus(Closed): the relay and the job must be released too
 	s.stop()

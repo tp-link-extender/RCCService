@@ -468,24 +468,6 @@ func TestPrivateRoutesNeedTheKey(t *testing.T) {
 	}
 }
 
-func TestRemoveServeScriptOnlyWithItsToken(t *testing.T) {
-	o := testOrbiter(t)
-	oldToken, _ := o.registerServeScript(8, []byte("old"))
-	newToken, _ := o.registerServeScript(8, []byte("new"))
-
-	o.removeServeScript(8, oldToken)
-
-	if _, ok := o.serves[8]; !ok {
-		t.Fatalf("a stale token removed the newer script")
-	}
-
-	o.removeServeScript(8, newToken)
-
-	if _, ok := o.serves[8]; ok {
-		t.Errorf("the script stayed after its own token removed it")
-	}
-}
-
 func TestRemoveServerKeepsANewerServer(t *testing.T) {
 	o := testOrbiter(t)
 	old := newGameserver(20, engineRCC, &udpRelay{})
@@ -539,21 +521,9 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 	}
 }
 
-func TestServeScriptNeedsTheToken(t *testing.T) {
-	o := testOrbiter(t)
-
-	token, err := o.registerServeScript(8, []byte("script body"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if rec := serve(o.loopbackMux(), "GET", "/serve/8?t=wrong", ""); rec.Code != http.StatusNotFound {
-		t.Errorf("wrong token = %d, want 404", rec.Code)
-	}
-
-	rec := serve(o.loopbackMux(), "GET", "/serve/8?t="+token, "")
-	if rec.Code != http.StatusOK || rec.Body.String() != "script body" {
-		t.Errorf("right token = %d %q", rec.Code, rec.Body.String())
+func TestLoopbackDoesNotServeStudioScripts(t *testing.T) {
+	if rec := serve(testOrbiter(t).loopbackMux(), "GET", "/serve/8?t=wrong", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("serve route returned %d, want 404", rec.Code)
 	}
 }
 

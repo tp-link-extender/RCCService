@@ -28,17 +28,13 @@ type orbiter struct {
 	pending map[int][][]string // statuses that arrived before their server was registered
 	added chan struct{} // closed and replaced whenever a server is registered
 
-	// serve scripts for Studio, keyed by place id, handed out with a token
-	serveMu sync.RWMutex
-	serves map[int]serveScript
-
 	// loopback callback tokens, keyed by hostPingKey or renderPingKey (see pingtoken.go)
 	pingMu sync.Mutex
 	pingTokens map[string]string
 }
 
 const (
-	loopbackPort = 64990 // RCC scripts and Studio, on this machine only
+	loopbackPort = 64990 // RCC scripts, on this machine only
 	privatePort = 64991 // the Site
 	publicPort = 64992 // browsers, in dev only; production serves gs.{DOMAIN} on 443
 
@@ -99,19 +95,17 @@ func newOrbiter(cfg config, version string) *orbiter {
 		starting: make(map[int]*gameserverStart),
 		pending: make(map[int][][]string),
 		added: make(chan struct{}),
-		serves: make(map[int]serveScript),
 		pingTokens: make(map[string]string),
 	}
 }
 
-// loopbackMux is the listener for RCC and Studio, bound to 127.0.0.1 only
+// loopbackMux is the listener for RCC, bound to 127.0.0.1 only
 func (o *orbiter) loopbackMux() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /ping/{id}/{token}", o.renderPingRoute)
 	mux.HandleFunc("POST /hostping/{id}/{token}", o.hostPingRoute)
 	mux.HandleFunc("POST /validatejoin/{id}/{token}", o.validateJoinRoute)
-	mux.HandleFunc("GET /serve/{id}", o.serveRoute)
 
 	return mux
 }
