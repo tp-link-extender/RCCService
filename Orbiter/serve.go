@@ -212,13 +212,6 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	// RCC's own hosting script loads places via the asset route, not the rbxclient /game/{id} route that Studio-based hosting uses
 	mapLocation := fmt.Sprintf("https://%s/asset/?id=%d", baseURL, id)
 
-	switch {
-	case cfg.MapOverride && cfg.MapLocation == "none": // "none" skips map loading (tests)
-		mapLocation = ""
-	case cfg.MapOverride:
-		mapLocation = cfg.MapLocation
-	}
-
 	var (
 		// matches the serverpresence URL directly instead of assuming how the loadscript spells out its Visit:SetPing call
 		presenceLine string
@@ -231,6 +224,18 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 		if parsed, err := url.Parse(presenceURL); err == nil {
 			serverTicket = parsed.Query().Get("ticket")
 		}
+	}
+
+	// the Site only gives a place file to the server it issued the place's current ticket to
+	if serverTicket != "" {
+		mapLocation += "&serverTicket=" + url.QueryEscape(serverTicket)
+	}
+
+	switch {
+	case cfg.MapOverride && cfg.MapLocation == "none": // "none" skips map loading (tests)
+		mapLocation = ""
+	case cfg.MapOverride:
+		mapLocation = cfg.MapLocation
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
