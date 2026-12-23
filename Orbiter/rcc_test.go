@@ -452,8 +452,8 @@ func TestPickInstance(t *testing.T) {
 	}
 
 	// the picked render instance holds the new job, and the host instance its own
-	if n := free.countJobs(); n != 2 {
-		t.Errorf("countJobs = %d, want 2 once the picked job took its slot", n)
+	if n := len(free.jobs); n != 2 {
+		t.Errorf("free holds %d jobs, want 2 once the picked job took its slot", n)
 	}
 }
 
@@ -482,8 +482,8 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 
 	wg.Wait()
 
-	if n := placed.Load(); n != 3 || inst.countJobs() != 3 {
-		t.Errorf("placed %d jobs, instance holds %d, want 3 and 3", n, inst.countJobs())
+	if n := placed.Load(); n != 3 || len(inst.jobs) != 3 {
+		t.Errorf("placed %d jobs, instance holds %d, want 3 and 3", n, len(inst.jobs))
 	}
 }
 
@@ -1158,5 +1158,83 @@ func TestSubmitRenderFinishedBeforeSOAPReply(t *testing.T) {
 	}
 	if p.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
 		t.Error("finished render still holds a slot")
+	}
+}
+
+func TestSubmitFailureClosesAnEmptyHostInstance(t *testing.T) {
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		time.Sleep(200 * time.Millisecond)
+	})
+	inst.kind = "host"
+	p.client.Timeout = 50 * time.Millisecond
+
+	if err := p.Submit("1", "host", "<soap/>"); err == nil {
+		t.Fatal("submit to a hung instance succeeded")
+	}
+
+	if inst.isAlive() {
+		t.Errorf("a hung host instance was kept for the next start")
+	}
+}
+
+func TestSubmitTimeoutClosesTheJobOnASharedInstance(t *testing.T) {
+	closed := make(chan string, 1)
+
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/CloseJob" {
+			closed <- call.body
+			return
+		}
+
+		time.Sleep(200 * time.Millisecond)
+	})
+	inst.kind = "host"
+	inst.jobs["other"] = &job{
+		id: "other",
+		kind: "host",
+	}
+	p.client.Timeout = 50 * time.Millisecond
+
+	if err := p.Submit("1", "host", "<soap/>"); err == nil {
+		t.Fatal("a timed out submit succeeded")
+	}
+
+	if !inst.isAlive() {
+		t.Errorf("an instance with another job was closed")
+	}
+
+	select {
+	case body := <-closed:
+		if !strings.Contains(body, "<ns1:jobID>1</ns1:jobID>") {
+			t.Errorf("close body = %q, want job 1", body)
+		}
+	default:
+		t.Errorf("a job which may have started was left running on RCC")
+	}
+}
+
+func TestIdleShutdownNeverKillsAnInstanceWithAJob(t *testing.T) {
+	for range 500 {
+		inst := testInstance(64989, "host", true, 0)
+		p := &pool{
+			maxJobs: 3,
+			jobs: map[string]*job{},
+			instances: []*rccInstance{inst},
+		}
+		picked := make(chan bool, 1)
+
+		go func() {
+			_, ok := p.pickInstance(&job{
+				id: "1",
+				kind: "host",
+			})
+			picked <- ok
+		}()
+
+		p.idleShutdown(inst)
+
+		if ok := <-picked; ok && !inst.isAlive() {
+			t.Fatal("an instance was given a job and then shut down as empty")
+		}
 	}
 }

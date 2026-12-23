@@ -444,13 +444,28 @@ func rccArgv(exe string, port int) []string {
 	return argv
 }
 
-// countJobs returns how many jobs an instance holds
-func (i *rccInstance) countJobs() int {
+// isAlive reports whether an instance may still be given jobs
+func (i *rccInstance) isAlive() bool {
 	i.mu.Lock()
 
 	defer i.mu.Unlock()
 
-	return len(i.jobs)
+	return i.alive
+}
+
+// retire marks an instance dead if it holds no jobs, and reports whether it did. Both happen under the lock pickInstance places jobs with, so an instance can't be given a job and then killed for being empty
+func (i *rccInstance) retire() bool {
+	i.mu.Lock()
+
+	defer i.mu.Unlock()
+
+	if !i.alive || len(i.jobs) > 0 {
+		return false
+	}
+
+	i.alive = false
+
+	return true
 }
 
 // kill stops an instance: alive=false, then removes the process itself
@@ -481,7 +496,7 @@ func (p *pool) idleShutdown(instance *rccInstance) {
 		return
 	}
 
-	if instance.countJobs() > 0 {
+	if !instance.retire() {
 		return
 	}
 
@@ -715,7 +730,8 @@ func (p *pool) run(i *rccInstance) {
 				Log(c.InRed(fmt.Sprintf("RCCService did not start on port %d: no process running %s -Console %d appeared", i.port, i.exe, i.port)))
 			}
 
-			if p.stopped() {
+			// a kill while the pid was still unknown had no process to stop
+			if p.stopped() || !i.isAlive() {
 				i.kill()
 				return
 			}
@@ -897,6 +913,9 @@ func (p *pool) Submit(id, kind, soap string) error {
 		j.stopRenewing()
 		p.removeJob(j)
 
+		// an empty host instance is closed rather than reused, so one which has hung can't fail every later start too
+		p.idleShutdown(instance)
+
 		return err
 	}
 
@@ -938,7 +957,14 @@ func (p *pool) Submit(id, kind, soap string) error {
 	// on a fault the job doesn't count as active, so fail undoes the submit
 	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
 	if err != nil {
-		return fail(err)
+		err = fail(err)
+
+		// without a fault RCC may still have started the job, or be about to. Render jobs expire by themselves
+		if kind == "host" && !errors.Is(err, errSOAPFault) && instance.isAlive() {
+			p.closeJobOn(instance, id)
+		}
+
+		return err
 	}
 
 	// BatchJobEx can deliver its terminal callback before the SOAP reply.
