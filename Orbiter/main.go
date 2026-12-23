@@ -81,7 +81,7 @@ func main() {
 
 	o := newOrbiter(cfg, ver)
 
-	setFatalCleanup(o.pool.shutdown)
+	setFatalCleanup(o.shutdown)
 
 	signals := make(chan os.Signal, 1)
 
@@ -90,8 +90,8 @@ func main() {
 	go func() {
 		sig := <-signals
 
-		Log(c.InYellow("Received " + sig.String() + ", shutting down RCC instances..."))
-		o.pool.shutdown()
+		Log(c.InYellow("Received " + sig.String() + ", shutting down gameservers and RCC instances..."))
+		o.shutdown()
 		os.Exit(0)
 	}()
 

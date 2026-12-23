@@ -665,6 +665,9 @@ func (o *orbiter) track(s *gameserver, id int) {
 
 	// not just setStatus(Closed): the relay and the job must be released too
 	s.stop()
+
+	// again now that Studio has exited, as Windows won't remove files that it still had open when it was killed
+	s.removeStudioFiles()
 	o.removeServer(id, s)
 }
 

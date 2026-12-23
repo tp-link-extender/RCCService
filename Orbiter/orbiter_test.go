@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -912,6 +914,39 @@ func TestLogsKeepRequestTextOnOneLine(t *testing.T) {
 
 	if strings.Contains(out, "\n2026-01-01 forged") || strings.Contains(out, "\r") {
 		t.Errorf("request text forged a log line:\n%q", out)
+	}
+}
+
+func TestShutdownStopsStudio(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix sleep child process")
+	}
+
+	cmd := exec.Command("sleep", "30")
+
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start sleep: %v", err)
+	}
+
+	o := testOrbiter(t)
+	s := newGameserver(3, engineStudio, &udpRelay{})
+	s.cmd = cmd
+
+	o.registerServer(3, s)
+	o.shutdown()
+
+	exited := make(chan struct{})
+
+	go func() {
+		cmd.Wait()
+		close(exited)
+	}()
+
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		cmd.Process.Kill()
+		t.Error("shutdown left Studio running")
 	}
 }
 

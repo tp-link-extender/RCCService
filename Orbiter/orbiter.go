@@ -173,3 +173,24 @@ func renderID(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 	return id, true
 }
+
+// shutdown stops the engines the Orbiter started, which would otherwise outlive it and keep their ports
+func (o *orbiter) shutdown() {
+	o.gsMu.Lock()
+
+	studios := make([]*gameserver, 0, len(o.servers))
+
+	for _, s := range o.servers {
+		if s.engine == engineStudio {
+			studios = append(studios, s)
+		}
+	}
+	o.gsMu.Unlock()
+
+	for _, s := range studios {
+		s.stop()
+	}
+
+	// RCC gameservers end with their instances
+	o.pool.shutdown()
+}
