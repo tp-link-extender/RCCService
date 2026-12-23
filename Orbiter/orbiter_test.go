@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -866,6 +867,38 @@ func TestStatusIsHeldForANewStartOverAClosedServer(t *testing.T) {
 	if s := o.deferOrGet(8, []string{"Ready"}); s != nil || len(o.pending[8]) != 1 {
 		t.Errorf("the new start's Ready status went to the closed server")
 	}
+}
+
+// RCC sends its statuses synchronously, so its job can't close until the Unoccupied ping has been answered
+func TestUnoccupiedPingIsAnsweredBeforeTheJobCloses(t *testing.T) {
+	o := testOrbiter(t)
+	answered := make(chan struct{})
+	s := newGameserver(6, engineRCC, &udpRelay{})
+	s.stopFn = func() error {
+		select {
+		case <-answered:
+			return nil
+		case <-time.After(3 * time.Second):
+			return errors.New("the ping was still waiting")
+		}
+	}
+
+	o.registerServer(6, s)
+
+	token, _ := o.issuePingToken(hostPingKey(6))
+	start := time.Now()
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/hostping/6/"+token, "", "Unoccupied"); rec.Code != http.StatusOK {
+		t.Errorf("Unoccupied ping = %d, want 200", rec.Code)
+	}
+
+	close(answered)
+
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("the ping was answered after %s, want before the job closes", elapsed)
+	}
+
+	<-s.done
 }
 
 func TestLogsKeepRequestTextOnOneLine(t *testing.T) {

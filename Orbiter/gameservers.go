@@ -211,7 +211,7 @@ func (o *orbiter) abandonStart(id int) {
 	delete(o.pending, id)
 }
 
-// applyStatus acts on a status pushed by a hosted gameserver. The first line of data is the status.
+// applyStatus acts on a status pushed by a hosted gameserver. The first line of data is the status. A stop runs in the background, as the engine sends its statuses synchronously, and can't close the job while it's still waiting for this one's response
 func (o *orbiter) applyStatus(s *gameserver, data []string) {
 	status := data[0]
 
@@ -240,10 +240,12 @@ func (o *orbiter) applyStatus(s *gameserver, data []string) {
 		Log(c.InYellow(fmt.Sprintf("[hoststatus] %d player left", s.id)))
 	case "Unoccupied":
 		Log(c.InYellow(fmt.Sprintf("[hoststatus] %d server unoccupied, closing job", s.id)))
-		s.stop()
+
+		go s.stop()
 	case "Closed":
 		Log(c.InYellow(fmt.Sprintf("[hoststatus] %d server announced its own closure", s.id)))
-		s.stop()
+
+		go s.stop()
 	}
 }
 
