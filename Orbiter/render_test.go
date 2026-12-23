@@ -588,3 +588,33 @@ func TestRenderCompletedDuringSubmitIsAccepted(t *testing.T) {
 		t.Errorf("the finished render kept its slot")
 	}
 }
+
+// render scripts upload their result up to 3 times, so a failed report to the Site must leave the token usable
+func TestRenderCompletedCanBeRetriedAfterTheSiteFails(t *testing.T) {
+	var siteCalls atomic.Int32
+
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if siteCalls.Add(1) == 1 {
+			http.Error(w, "restarting", http.StatusBadGateway)
+		}
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+	token, _ := o.issuePingToken(renderPingKey("job1"))
+	body := "Completed\n" + pngB64(t, 8, 8)
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusInternalServerError {
+		t.Errorf("ping while the Site is down = %d, want 500", rec.Code)
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusOK {
+		t.Errorf("retried ping = %d, want 200", rec.Code)
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusNotFound {
+		t.Errorf("ping after the result was reported = %d, want 404", rec.Code)
+	}
+}

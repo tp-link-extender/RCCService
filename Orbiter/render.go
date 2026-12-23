@@ -244,17 +244,17 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// a render keeps its slot and its token while it's still in progress; drop the token first, so a submit that notices the freed slot can't restore it
-	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
-		o.dropPingToken(renderPingKey(id), r.PathValue("token"))
-		o.pool.freeRenderSlot(id)
-	}
-
 	if err := o.postRenderUpdate(id, payload); err != nil {
 		Log(c.InRed("Failed to send render " + id + " to the Site: " + err.Error()))
 		writeError(w, http.StatusInternalServerError, "failed to report render to the Site: "+err.Error())
 
 		return
+	}
+
+	// a render keeps its slot and its token while it's still in progress, or while its result hasn't reached the Site, as the script retries a failed upload. Drop the token first, so a submit that notices the freed slot can't restore it
+	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
+		o.dropPingToken(renderPingKey(id), r.PathValue("token"))
+		o.pool.freeRenderSlot(id)
 	}
 
 	Log(c.InGreen("Render " + id + " reported to the Site"))
