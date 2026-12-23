@@ -400,6 +400,18 @@ func studioArgv(exePath, serveFile string) []string {
 	return argv
 }
 
+func studioCommand(exePath, serveFile string) *exec.Cmd {
+	argv := studioArgv(exePath, serveFile)
+	cmd := childExec(argv[0], argv[1:]...)
+	cmd.Dir = filepath.Dir(exePath)
+	// Orbiter owns this process. Do not redirect it through the desktop launcher
+	// or initialise the shared Chromium profile for a hosted place.
+	cmd.Env = append(cmd.Env, "MERCURY_STUDIO_LAUNCHED=1", "MARINER_WEBVIEW_CEF=0")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd
+}
+
 // writeStudioServeFile places the signed Site response in this Studio version's local asset folder.
 func writeStudioServeFile(exePath string, script []byte) (string, error) {
 	if !bytes.HasPrefix(script, []byte("--rbxsig%")) {
@@ -446,7 +458,10 @@ func (s *gameserver) removeStudioFiles() {
 
 // newStudioServer starts a 2013 Studio process with the place's serve script
 func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
-	exePath := fmt.Sprintf("%s%s/%s", versionPathStart, o.version, exeName)
+	exePath, err := filepath.Abs(filepath.Join(versionPathStart+o.version, exeName))
+	if err != nil {
+		return nil, fmt.Errorf("resolve Studio path: %w", err)
+	}
 
 	// eh it still (kinda) makes sense to have this stat
 	if _, err := os.Stat(exePath); err != nil {
@@ -472,11 +487,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, fmt.Errorf("write Studio serve script file: %w", err)
 	}
 
-	argv := studioArgv(exePath, serveFile)
-
-	cmd := childExec(argv[0], argv[1:]...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd := studioCommand(exePath, serveFile)
 
 	if err := cmd.Start(); err != nil {
 		removeServeFile(serveFile)
@@ -654,13 +665,13 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 			break
 		}
 
-		if i%10 == 0 {
-			Log(c.InBlue(fmt.Sprintf("[track] %d network - (port %05d) waiting for start...", id, port)))
+		if i%50 == 0 {
+			Log(c.InBlue(fmt.Sprintf("[track] %d waiting for UDP %d after %s - %s", id, port, time.Since(start).Round(time.Second), studioStartupInfo(s.pid))))
 		}
 	}
 
 	if !up && s.status() != Running {
-		Log(c.InRed(fmt.Sprintf("[track] %d network - (port %05d) failed to start in time, terminating", id, port)))
+		Log(c.InRed(fmt.Sprintf("[track] %d UDP %d timeout - %s; terminating Studio", id, port, studioStartupInfo(s.pid))))
 		s.stop()
 
 		return

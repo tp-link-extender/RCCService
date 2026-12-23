@@ -109,3 +109,25 @@ func TestStopRemovesTheStudioServeFile(t *testing.T) {
 		t.Errorf("serve script file still exists after stop: %v", err)
 	}
 }
+
+func TestStudioCommandUsesVersionDirectoryAndHostedEnvironment(t *testing.T) {
+	t.Setenv("ORBITER_KEY", "test-secret")
+	t.Setenv("MARINER_WEBVIEW_CEF", "1")
+	exe := testStudioPath(t)
+	cmd := studioCommand(exe, filepath.Join(filepath.Dir(exe), "content", "studio-serve-test.lua"))
+	if cmd.Dir != filepath.Dir(exe) {
+		t.Fatalf("Studio working directory = %q", cmd.Dir)
+	}
+	env := cmd.Environ()
+	if envHas(env, "ORBITER_KEY") {
+		t.Fatal("Studio inherited the Site key")
+	}
+	for name, want := range map[string]string{"MERCURY_STUDIO_LAUNCHED": "1", "MARINER_WEBVIEW_CEF": "0"} {
+		if got, ok := envValue(env, name); !ok || got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if os.Getenv("MARINER_WEBVIEW_CEF") != "1" {
+		t.Fatal("changed parent environment")
+	}
+}
