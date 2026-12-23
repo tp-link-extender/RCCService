@@ -81,16 +81,17 @@ func TestStudioArgvKeepsTheServeTokenOutOfArgv(t *testing.T) {
 	if filepath.Dir(path) != filepath.Join(filepath.Dir(exePath), "content") {
 		t.Errorf("script outside Studio's content folder: %s", path)
 	}
-	if want := `dofile("rbxasset://` + filepath.Base(path) + `")`; argv[len(argv)-1] != want {
-		t.Errorf("argv = %v, want asset script %s", argv, want)
-	}
-
+	want := `dofile("rbxasset://` + filepath.Base(path) + `")`
 	if runtime.GOOS == "windows" {
-		if len(argv) != 3 || argv[0] != exePath {
-			t.Errorf("on Windows argv should start with the exe directly: %v", argv)
+		want = "delay(1,function() " + want + " end)"
+		if len(argv) != 4 || argv[0] != exePath || argv[1] != "-testMode" {
+			t.Errorf("expected a Windows test server launch: %v", argv)
 		}
 	} else if len(argv) != 4 || argv[0] != "wine" || argv[1] != exePath {
 		t.Errorf("off Windows argv should be prefixed with wine: %v", argv)
+	}
+	if argv[len(argv)-2] != "-script" || argv[len(argv)-1] != want {
+		t.Errorf("argv = %v, want asset script %s", argv, want)
 	}
 }
 

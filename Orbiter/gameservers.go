@@ -59,8 +59,7 @@ type (
 const (
 	exeName = `MercuryStudioBeta.exe`
 
-	// how long a tracker waits for a studio server's port, or an RCC job's ready signal
-	studioStartTimeout = 30 * time.Second
+	// How long a tracker waits for an RCC job's ready signal.
 	rccReadyTimeout = 120 * time.Second
 
 	// a hosted RCC server is only stopped once the engine has been silent this long. Its heartbeat arrives about every 30 seconds
@@ -391,13 +390,12 @@ func studioScriptArg(location string) string {
 // studioArgv builds Studio's command line, loading its script through a private file so the server ticket stays out of argv
 func studioArgv(exePath, serveFile string) []string {
 	// Studio resolves dofile through ContentProvider, which treats bare paths as cache keys.
-	argv := []string{exePath, "-script", studioScriptArg("rbxasset://" + filepath.Base(serveFile))}
-
-	if runtime.GOOS != "windows" {
-		argv = append([]string{"wine"}, argv...)
+	load := studioScriptArg("rbxasset://" + filepath.Base(serveFile))
+	if runtime.GOOS == "windows" {
+		// Let Studio process its initial UI events before loading the host and place.
+		return []string{exePath, "-testMode", "-script", "delay(1,function() " + load + " end)"}
 	}
-
-	return argv
+	return []string{"wine", exePath, "-script", load}
 }
 
 func studioCommand(exePath, serveFile string) *exec.Cmd {

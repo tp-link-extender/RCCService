@@ -2,14 +2,20 @@ package main
 
 import (
 	"fmt"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
+const studioStartTimeout = 90 * time.Second
+
+var isHungAppWindow = windows.NewLazySystemDLL("user32.dll").NewProc("IsHungAppWindow")
+
 type studioWindows struct {
 	pid                      uint32
 	visible, hidden, dialogs int
+	unresponsive             int
 }
 
 // Register one callback for the lifetime of Orbiter. Never log window titles
@@ -24,6 +30,11 @@ var countStudioWindows = windows.NewCallback(func(hwnd windows.HWND, info *studi
 		return 1
 	}
 	info.visible++
+	if isHungAppWindow.Find() == nil {
+		if hung, _, _ := isHungAppWindow.Call(uintptr(hwnd)); hung != 0 {
+			info.unresponsive++
+		}
+	}
 	var class [64]uint16
 	if n, err := windows.GetClassName(hwnd, &class[0], int32(len(class))); err == nil && windows.UTF16ToString(class[:n]) == "#32770" {
 		info.dialogs++
@@ -44,5 +55,5 @@ func studioStartupInfo(pid int) string {
 	if err := windows.EnumWindows(countStudioWindows, unsafe.Pointer(&info)); err != nil {
 		return fmt.Sprintf("%s, window check failed: %v", prefix, err)
 	}
-	return fmt.Sprintf("%s, windows visible=%d hidden=%d dialogs=%d", prefix, info.visible, info.hidden, info.dialogs)
+	return fmt.Sprintf("%s, windows visible=%d hidden=%d dialogs=%d unresponsive=%d", prefix, info.visible, info.hidden, info.dialogs, info.unresponsive)
 }
