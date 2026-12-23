@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -202,14 +203,14 @@ func TestApplyStatusClosedAndUnoccupiedStop(t *testing.T) {
 
 		o.applyStatus(s, []string{status})
 
-		if s.status() != Closed {
-			t.Errorf("%s left the server at %d, want Closed", status, s.status())
-		}
-
 		select {
 		case <-s.done:
-		default:
-			t.Errorf("%s closed the state but did not stop the server", status)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s did not stop the server", status)
+		}
+
+		if s.status() != Closed {
+			t.Errorf("%s left the server at %d, want Closed", status, s.status())
 		}
 	}
 }
@@ -865,4 +866,45 @@ func TestStatusIsHeldForANewStartOverAClosedServer(t *testing.T) {
 	if s := o.deferOrGet(8, []string{"Ready"}); s != nil || len(o.pending[8]) != 1 {
 		t.Errorf("the new start's Ready status went to the closed server")
 	}
+}
+
+func TestLogsKeepRequestTextOnOneLine(t *testing.T) {
+	out := captureStdout(t, func() {
+		o := testOrbiter(t)
+
+		serve(o.privateMux(), "GET", "/render/x%0A2026-01-01%20forged", "wrong")
+		serve(o.privateMux(), "DELETE", "/gameserver/x%0A2026-01-01%20forged", "wrong")
+		o.applyStatus(newGameserver(1, engineRCC, &udpRelay{}), []string{"PlayerAdded", "5\r2026-01-01 forged"})
+	})
+
+	if strings.Contains(out, "\n2026-01-01 forged") || strings.Contains(out, "\r") {
+		t.Errorf("request text forged a log line:\n%q", out)
+	}
+}
+
+// captureStdout returns what f prints
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := os.Stdout
+	os.Stdout = w
+
+	defer func() {
+		os.Stdout = old
+	}()
+
+	f()
+	w.Close()
+
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(out)
 }

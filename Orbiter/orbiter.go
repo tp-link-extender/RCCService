@@ -141,7 +141,7 @@ func gameserverID(w http.ResponseWriter, r *http.Request) (int, bool) {
 func (o *orbiter) requireKey(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !keyMatches(r, o.cfg.Key) {
-			Log(c.InRed("Rejected " + r.Method + " " + r.URL.Path + ": missing or wrong bearer"))
+			Log(c.InRed("Rejected " + r.Method + " " + r.URL.EscapedPath() + ": missing or wrong bearer"))
 			writeError(w, http.StatusUnauthorized, "missing or wrong bearer token")
 
 			return

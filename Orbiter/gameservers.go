@@ -211,7 +211,7 @@ func (o *orbiter) abandonStart(id int) {
 	delete(o.pending, id)
 }
 
-// applyStatus acts on a status pushed by a hosted gameserver. The first line of data is the status
+// applyStatus acts on a status pushed by a hosted gameserver. The first line of data is the status.
 func (o *orbiter) applyStatus(s *gameserver, data []string) {
 	status := data[0]
 
@@ -235,7 +235,7 @@ func (o *orbiter) applyStatus(s *gameserver, data []string) {
 			userID = data[1]
 		}
 
-		Log(c.InGreen(fmt.Sprintf("[hoststatus] %d player joined: %s", s.id, userID)))
+		Log(c.InGreen(fmt.Sprintf("[hoststatus] %d player joined: %q", s.id, userID)))
 	case "PlayersLeft":
 		Log(c.InYellow(fmt.Sprintf("[hoststatus] %d player left", s.id)))
 	case "Unoccupied":
