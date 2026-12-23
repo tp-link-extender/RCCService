@@ -207,3 +207,31 @@ func TestHostScriptEscapesPlaceTicket(t *testing.T) {
 		t.Error("map request did not preserve the encoded ticket")
 	}
 }
+
+func TestHostScriptReadsTheBaseFromAnyQuoting(t *testing.T) {
+	const presence string = `Visit:SetPing("https://site.example/game/serverpresence?ticket=abc123",30)`
+
+	for name, line := range map[string]string{
+		"source": `local url = "https://" .. "mercs.dev" -- can't use the BaseUrl module`,
+		"minified": `end end game:Shutdown()end local l,m='https://'.."mercs.dev","https://mercs.dev/game/42"`,
+		"minified across lines": "'NetworkServer','https://'..\n\"mercs.dev\",\"https://mercs.dev/game/42\"",
+		"single quotes": `local url='https://'..'mercs.dev'`,
+		"with a port": `local l,m='https://'.."mercs.dev:8443",""`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := "https://mercs.dev/asset/?id=42&"
+
+			if name == "with a port" {
+				want = "https://mercs.dev:8443/asset/?id=42&"
+			}
+
+			script := hostScriptFor(config{
+				Domain: "fallback.dev",
+			}, line+" "+presence, 42, "tok")
+
+			if !strings.Contains(script, want) || strings.Contains(script, "fallback.dev") {
+				t.Errorf("the base URL was not read from %q", line)
+			}
+		})
+	}
+}

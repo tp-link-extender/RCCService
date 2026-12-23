@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	reBaseURL = regexp.MustCompile(`local url = "https://" \.\. "([^"]+)"`) // the serve loadscript sets this up with the Site's Domain
+	reBaseURL = regexp.MustCompile(`["']https://["']\s*\.\.\s*(?:"([^"]+)"|'([^']+)')`) // the serve loadscript joins this to the Site's Domain, with the quotes and spacing its minifier left
 	rePresenceURL = regexp.MustCompile(`[a-z]+://[^"'\s]+/game/serverpresence\?ticket=[^"'\s]+`)
 	hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
@@ -107,8 +107,9 @@ func validateJoinURL(id int, token string) string {
 func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	baseURL := cfg.Domain
 
-	if m := reBaseURL.FindStringSubmatch(serve); m != nil && isSafeHostPort(m[1]) {
-		baseURL = m[1]
+	// only one of the 2 quote styles' groups can have matched
+	if m := reBaseURL.FindStringSubmatch(serve); m != nil && isSafeHostPort(m[1]+m[2]) {
+		baseURL = m[1] + m[2]
 	}
 
 	// RCC's own hosting script loads places via the asset route, not the rbxclient /game/{id} route that Studio-based hosting uses
