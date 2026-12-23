@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -56,7 +56,7 @@ type (
 	job struct {
 		id, kind string // "render" or "host"
 		instance *rccInstance // guarded by pool.mu
-		finished bool // guarded by pool.mu, set once a render has reported its result
+		renderFinished bool // terminal callback received, guarded by pool.mu
 		stopRenew chan struct{}
 		stopOnce, closeOnce sync.Once
 	}
@@ -268,7 +268,7 @@ func (p *pool) allocPort() (int, error) {
 		}
 
 		// if we're able to bind the port, it's free - RCC should be able to grab it
-		conn, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		conn, err := portProbe.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
 			continue
 		}
@@ -390,26 +390,14 @@ func (p *pool) freeRenderJob(j *job) {
 
 // freeRenderSlot frees a render job's slot once its render has finished
 func (p *pool) freeRenderSlot(id string) {
-	j := p.getJob("render", id)
-	if j == nil {
-		return
+	p.mu.Lock()
+	j := p.jobs[jobKey("render", id)]
+	if j != nil {
+		j.renderFinished = true
 	}
-
-	p.mu.Lock()
-
-	j.finished = true
-
 	p.mu.Unlock()
+
 	p.freeRenderJob(j)
-}
-
-// hasFinished reports whether a render job has reported its result
-func (p *pool) hasFinished(j *job) bool {
-	p.mu.Lock()
-
-	defer p.mu.Unlock()
-
-	return j.finished
 }
 
 // sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
@@ -877,9 +865,7 @@ func waitForRCC(port int) error {
 // Submit adds a job to the pool, sends the SOAP request to an instance (spawning a new instance if they're all full), and starts lease renewal for host jobs
 func (p *pool) Submit(id, kind, soap string) error {
 	p.mu.Lock()
-
 	key := jobKey(kind, id)
-
 	if _, exists := p.jobs[key]; exists {
 		p.mu.Unlock()
 		return errors.New("job " + id + " already exists")
@@ -913,8 +899,8 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 		return err
 	}
-	instance, ok := p.pickInstance(j)
 
+	instance, ok := p.pickInstance(j)
 	if !ok {
 		Log(c.InBlue(fmt.Sprintf("All %s RCCService instances are full, spawning a new one...", kind)))
 
@@ -955,14 +941,16 @@ func (p *pool) Submit(id, kind, soap string) error {
 		return fail(err)
 	}
 
-	// RCC only answers a render's BatchJobEx once its script has finished, by which time the script has usually reported its result and freed its own slot
-	if p.hasFinished(j) {
-		Log(c.InGreen(fmt.Sprintf("Job %s (%s) finished on instance port %d", id, kind, instance.port)))
+	// BatchJobEx can deliver its terminal callback before the SOAP reply.
+	// Only an explicit close or a lost job needs orphan cleanup.
+	p.mu.Lock()
+	finished := j.renderFinished
+	active := p.jobs[key] == j
+	p.mu.Unlock()
+	if finished {
 		return nil
 	}
-
-	// a close during OpenJobEx removed the job from the pool while RCC still started it, so close the RCC job too
-	if p.getJob(kind, id) != j {
+	if !active {
 		p.closeJobOn(instance, id)
 		return fail(errors.New("job " + id + " was closed before it started"))
 	}

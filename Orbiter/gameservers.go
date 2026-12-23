@@ -1,14 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -30,7 +31,8 @@ type (
 		relay *udpRelay
 		cmd *exec.Cmd // studio only
 		stopFn func() error
-		serveToken string // studio only, the token its serve script is fetched with
+		serveScriptFile string // studio only, the private temp file its -script argument loads
+		studioMapFile string // studio only, the private temp copy of its place file, empty when Studio downloads it
 
 		done chan struct{} // closed once the server has been stopped
 		stopOnce sync.Once
@@ -46,13 +48,18 @@ type (
 		StartTime int64 `json:"startTime"`
 		Status Status `json:"status"`
 	}
+
+	// gameserverStart tracks the result of a claimed start until its server is registered or the start fails
+	gameserverStart struct {
+		done chan struct{}
+		server *gameserver // published before done is closed, nil on failure
+	}
 )
 
 const (
 	exeName = `MercuryStudioBeta.exe`
 
-	// how long a tracker waits for a studio server's port, or an RCC job's ready signal
-	studioStartTimeout = 30 * time.Second
+	// how long a tracker waits for an RCC job's ready signal
 	rccReadyTimeout = 120 * time.Second
 
 	// a hosted RCC server is only stopped once the engine has been silent this long. Its heartbeat arrives about every 30 seconds
@@ -70,9 +77,7 @@ const (
 
 // CheckServerUp reports whether a UDP port is already in use, by trying to bind it
 func CheckServerUp(port int) bool {
-	conn, err := net.ListenUDP(proto, &net.UDPAddr{
-		Port: port,
-	})
+	conn, err := portProbe.ListenPacket(context.Background(), proto, fmt.Sprintf(":%d", port))
 	if err != nil {
 		return true
 	}
@@ -154,6 +159,8 @@ func (s *gameserver) stop() {
 			s.cmd.Process.Kill()
 		}
 
+		s.removeStudioFiles()
+
 		s.relay.close()
 		close(s.done)
 	})
@@ -196,7 +203,10 @@ func (o *orbiter) abandonStart(id int) {
 
 	defer o.gsMu.Unlock()
 
-	delete(o.starting, id)
+	if start := o.starting[id]; start != nil {
+		close(start.done)
+		delete(o.starting, id)
+	}
 	delete(o.pending, id)
 }
 
@@ -385,7 +395,11 @@ func (o *orbiter) registerServer(id int, s *gameserver) [][]string {
 
 	o.servers[id] = s
 
-	delete(o.starting, id)
+	if start := o.starting[id]; start != nil {
+		start.server = s
+		close(start.done)
+		delete(o.starting, id)
+	}
 	close(o.added)
 
 	o.added = make(chan struct{})
@@ -408,7 +422,6 @@ func (o *orbiter) removeServer(id int, s *gameserver) {
 }
 
 // reserveStart claims the start of a place. It reports false when the place is already running or starting
-// reserveStart claims the start of a place. It reports false when the place is already running or starting
 func (o *orbiter) reserveStart(id int) bool {
 	o.gsMu.Lock()
 
@@ -422,7 +435,7 @@ func (o *orbiter) reserveStart(id int) bool {
 		return false
 	}
 
-	o.starting[id] = struct{}{}
+	o.starting[id] = &gameserverStart{done: make(chan struct{})}
 
 	return true
 }
@@ -437,8 +450,8 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	server, _ := o.gameserverByID(id)
-	if server == nil {
+	server, start := o.streamServer(id)
+	if server == nil && start == nil {
 		writeError(w, http.StatusNotFound, "gameserver not found for this ID")
 		return
 	}
@@ -457,13 +470,35 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 
 	enc := json.NewEncoder(w)
 
-	for {
-		status, changed := server.watch()
-
+	sendStatus := func(status Status) {
 		w.Write([]byte("data: "))
 		enc.Encode(status)
 		w.Write([]byte{'\n'})
 		flusher.Flush()
+	}
+
+	if start != nil {
+		sendStatus(Starting)
+
+		select {
+		case <-start.done:
+			server = start.server
+		case <-r.Context().Done():
+			return
+		}
+
+		if server == nil {
+			sendStatus(Closed)
+			return
+		}
+	}
+
+	for {
+		status, changed := server.watch()
+
+		if start == nil || status != Starting {
+			sendStatus(status)
+		}
 
 		if status != Starting {
 			return
@@ -550,17 +585,20 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 			break
 		}
 
-		if i%10 == 0 {
-			Log(c.InBlue(fmt.Sprintf("[track] %d network - (port %05d) waiting for start...", id, port)))
+		if i%50 == 0 {
+			Log(c.InBlue(fmt.Sprintf("[track] %d waiting for UDP %d after %s - %s", id, port, time.Since(start).Round(time.Second), studioStartupInfo(s.pid))))
 		}
 	}
 
 	if !up && s.status() != Running {
-		Log(c.InRed(fmt.Sprintf("[track] %d network - (port %05d) failed to start in time, terminating", id, port)))
+		Log(c.InRed(fmt.Sprintf("[track] %d UDP %d timeout - %s; terminating Studio", id, port, studioStartupInfo(s.pid))))
 		s.stop()
 
 		return
 	}
+
+	// The listening Studio has read the script. Remove its server ticket from disk.
+	s.removeStudioFiles()
 
 	Log(c.InGreen(fmt.Sprintf("[track] %d network - (port %05d) is up and running", id, port)))
 
@@ -602,8 +640,6 @@ func (o *orbiter) track(s *gameserver, id int) {
 		<-s.done
 		Log(c.InYellow(fmt.Sprintf("[track] %d rcc job - closed", id)))
 	}
-
-	o.removeServeScript(id, s.serveToken)
 
 	// not just setStatus(Closed): the relay and the job must be released too
 	s.stop()
@@ -664,15 +700,15 @@ func (o *orbiter) hostPingRoute(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// studioArgv builds Studio's command line, whose -script argument runs the given Lua snippet
-func studioArgv(exePath, script string) []string {
-	argv := []string{exePath, "-script", script}
-
-	if runtime.GOOS != "windows" {
-		argv = append([]string{"wine"}, argv...)
+// studioArgv builds Studio's command line, loading its script through a private file so the server ticket stays out of argv
+func studioArgv(exePath, serveFile string) []string {
+	// Studio resolves dofile through ContentProvider, which treats bare paths as cache keys.
+	load := studioScriptArg("rbxasset://" + filepath.Base(serveFile))
+	if runtime.GOOS == "windows" {
+		// Let Studio process its initial UI events before loading the host and place.
+		return []string{exePath, "-testMode", "-script", "delay(1,function() " + load + " end)"}
 	}
-
-	return argv
+	return []string{"wine", exePath, "-script", load}
 }
 
 // studioScriptArg wraps a script location in the Lua dofile call Studio's -script argument runs
@@ -680,14 +716,12 @@ func studioScriptArg(location string) string {
 	return fmt.Sprintf("dofile(%s)", luaQuote(location))
 }
 
-// studioServeScript is the Lua snippet that fetches a place's serve script from the loopback server with its token
-func studioServeScript(id int, token string) string {
-	return studioScriptArg(fmt.Sprintf("http://127.0.0.1:%d/serve/%d?t=%s", loopbackPort, id, token))
-}
-
 // newStudioServer starts a 2013 Studio process with the place's serve script
 func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
-	exePath := fmt.Sprintf("%s%s/%s", versionPathStart, o.version, exeName)
+	exePath, err := filepath.Abs(filepath.Join(versionPathStart+o.version, exeName))
+	if err != nil {
+		return nil, fmt.Errorf("resolve Studio path: %w", err)
+	}
 
 	// eh it still (kinda) makes sense to have this stat
 	if _, err := os.Stat(exePath); err != nil {
@@ -699,25 +733,25 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	scriptBody, err := o.fetchServeScript(id)
+	scriptBody, mapPath, err := o.prepareStudioPlace(exePath, id)
 	if err != nil {
 		relay.close()
-		return nil, fmt.Errorf("fetch serve script: %w", err)
+		return nil, fmt.Errorf("prepare Studio place: %w", err)
 	}
 
-	token, err := o.registerServeScript(id, scriptBody)
+	serveFile, err := writeStudioServeFile(exePath, scriptBody)
 	if err != nil {
+		removeServeFile(mapPath)
 		relay.close()
-		return nil, err
+
+		return nil, fmt.Errorf("write Studio serve script file: %w", err)
 	}
 
-	argv := studioArgv(exePath, studioServeScript(id, token))
-	cmd := childExec(argv[0], argv[1:]...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd := studioCommand(exePath, serveFile)
 
 	if err := cmd.Start(); err != nil {
-		o.removeServeScript(id, token)
+		removeServeFile(serveFile)
+		removeServeFile(mapPath)
 		relay.close()
 
 		return nil, fmt.Errorf("start MercuryStudioBeta.exe: %w", err)
@@ -726,7 +760,9 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	server := newGameserver(id, engineStudio, relay)
 	server.cmd = cmd
 	server.pid = cmd.Process.Pid
-	server.serveToken = token
+	server.serveScriptFile = serveFile
+	server.studioMapFile = mapPath
+	Log(fmt.Sprintf("[start] %d Studio pid %d, version %s, local map %t", id, server.pid, o.version, mapPath != ""))
 
 	return server, nil
 }
@@ -790,4 +826,79 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 
 	Log(fmt.Sprintf("[start] %d started", id))
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// removeServeFile deletes a Studio serve script file, logging any failure other than the file already being gone
+func removeServeFile(path string) {
+	if path == "" {
+		return
+	}
+
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		Log(c.InRed("Failed to remove Studio serve script file: " + err.Error()))
+	}
+}
+
+// streamServer returns either a registered gameserver or its in-progress start
+func (o *orbiter) streamServer(id int) (*gameserver, *gameserverStart) {
+	o.gsMu.Lock()
+	defer o.gsMu.Unlock()
+
+	return o.servers[id], o.starting[id]
+}
+
+func studioCommand(exePath, serveFile string) *exec.Cmd {
+	argv := studioArgv(exePath, serveFile)
+	cmd := childExec(argv[0], argv[1:]...)
+	cmd.Dir = filepath.Dir(exePath)
+	// Orbiter owns this process. Do not redirect it through the desktop launcher
+	// or initialise the shared Chromium profile for a hosted place.
+	cmd.Env = append(cmd.Env, "MERCURY_STUDIO_LAUNCHED=1", "MARINER_WEBVIEW_CEF=0")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd
+}
+
+// writeStudioServeFile places the signed Site response in this Studio version's local asset folder.
+func writeStudioServeFile(exePath string, script []byte) (string, error) {
+	if !bytes.HasPrefix(script, []byte("--rbxsig%")) {
+		return "", fmt.Errorf("missing Studio script signature header")
+	}
+
+	dir := filepath.Join(filepath.Dir(exePath), "content")
+	f, err := os.CreateTemp(dir, "studio-serve-*.lua")
+	if err != nil {
+		return "", fmt.Errorf("create serve script file: %w", err)
+	}
+
+	path := f.Name()
+
+	if runtime.GOOS != "windows" {
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			os.Remove(path)
+
+			return "", fmt.Errorf("secure serve script file: %w", err)
+		}
+	}
+
+	if _, err := f.Write(script); err != nil {
+		f.Close()
+		os.Remove(path)
+
+		return "", fmt.Errorf("write serve script file: %w", err)
+	}
+
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+
+		return "", fmt.Errorf("close serve script file: %w", err)
+	}
+
+	return path, nil
+}
+
+func (s *gameserver) removeStudioFiles() {
+	removeServeFile(s.serveScriptFile)
+	removeServeFile(s.studioMapFile)
 }

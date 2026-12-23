@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -509,24 +511,6 @@ func TestPrivateRoutesNeedTheKey(t *testing.T) {
 	}
 }
 
-func TestRemoveServeScriptOnlyWithItsToken(t *testing.T) {
-	o := testOrbiter(t)
-	oldToken, _ := o.registerServeScript(8, []byte("old"))
-	newToken, _ := o.registerServeScript(8, []byte("new"))
-
-	o.removeServeScript(8, oldToken)
-
-	if _, ok := o.serves[8]; !ok {
-		t.Fatalf("a stale token removed the newer script")
-	}
-
-	o.removeServeScript(8, newToken)
-
-	if _, ok := o.serves[8]; ok {
-		t.Errorf("the script stayed after its own token removed it")
-	}
-}
-
 func TestRemoveServerKeepsANewerServer(t *testing.T) {
 	o := testOrbiter(t)
 	old := newGameserver(20, engineRCC, &udpRelay{})
@@ -577,24 +561,6 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 
 	if !o.reserveStart(7) {
 		t.Errorf("reserveStart refused a place whose last server has closed")
-	}
-}
-
-func TestServeScriptNeedsTheToken(t *testing.T) {
-	o := testOrbiter(t)
-
-	token, err := o.registerServeScript(8, []byte("script body"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if rec := serve(o.loopbackMux(), "GET", "/serve/8?t=wrong", ""); rec.Code != http.StatusNotFound {
-		t.Errorf("wrong token = %d, want 404", rec.Code)
-	}
-
-	rec := serve(o.loopbackMux(), "GET", "/serve/8?t="+token, "")
-	if rec.Code != http.StatusOK || rec.Body.String() != "script body" {
-		t.Errorf("right token = %d %q", rec.Code, rec.Body.String())
 	}
 }
 
@@ -728,5 +694,69 @@ func TestUnauthorizedBodyIsJSON(t *testing.T) {
 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("content type = %q", ct)
+	}
+}
+
+func TestLoopbackDoesNotServeStudioScripts(t *testing.T) {
+	if rec := serve(testOrbiter(t).loopbackMux(), "GET", "/serve/8?t=wrong", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("serve route returned %d, want 404", rec.Code)
+	}
+}
+
+func TestStreamOfClaimedStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		finish func(*orbiter, int)
+		want string
+	}{
+		{
+			name: "registered",
+			finish: func(o *orbiter, id int) {
+				s := newGameserver(id, engineRCC, &udpRelay{})
+				o.registerServer(id, s)
+				s.setStatus(Running)
+			},
+			want: "data: 2\n\n",
+		},
+		{
+			name: "failed",
+			finish: func(o *orbiter, id int) {
+				o.abandonStart(id)
+			},
+			want: "data: 0\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := testOrbiter(t)
+			o.reserveStart(13)
+
+			srv := httptest.NewServer(o.publicMux())
+			defer srv.Close()
+			client := srv.Client()
+			client.Timeout = 3 * time.Second
+			res, err := client.Get(srv.URL + "/13")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("GET /13 = %d, want 200", res.StatusCode)
+			}
+
+			body := bufio.NewReader(res.Body)
+			if line, err := body.ReadString('\n'); err != nil || line != "data: 1\n" {
+				t.Fatalf("first status = %q, %v, want Starting", line, err)
+			}
+			if _, err := body.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+
+			tc.finish(o, 13)
+			remaining, err := io.ReadAll(body)
+			if err != nil || string(remaining) != tc.want {
+				t.Errorf("remaining statuses = %q, %v, want %q", remaining, err, tc.want)
+			}
+		})
 	}
 }

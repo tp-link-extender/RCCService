@@ -618,3 +618,23 @@ func TestRenderCompletedCanBeRetriedAfterTheSiteFails(t *testing.T) {
 		t.Errorf("ping after the result was reported = %d, want 404", rec.Code)
 	}
 }
+
+func TestPlaceRender(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1280, 720))); err != nil {
+		t.Fatal(err)
+	}
+	callback := func(b []byte) []byte {
+		return []byte("CompletedPlace\n" + base64.StdEncoding.EncodeToString(b))
+	}
+	got, err := buildRenderUpdate(callback(buf.Bytes()))
+	if err != nil || !bytes.Equal(got, encodeRenderUpdate("Completed", buf.Bytes(), nil)) {
+		t.Fatalf("place frame changed or failed: %v", err)
+	}
+	if _, err := buildRenderUpdate(callback(buf.Bytes()[:50])); !errors.Is(err, errBadCallback) {
+		t.Fatal("accepted truncated PNG")
+	}
+	if got, err := buildRenderUpdate([]byte("Error")); err != nil || string(got) != "Error\n" {
+		t.Fatalf("failed render: %q %v", got, err)
+	}
+}

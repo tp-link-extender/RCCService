@@ -993,7 +993,7 @@ func TestRenewLoopRenewsUntilStopped(t *testing.T) {
 
 	defer mu.Unlock()
 
-	if !strings.Contains(lastBody, "<ns1:jobID>h1</ns1:jobID>") || !strings.Contains(lastBody, "<ns1:renewSeconds>1</ns1:renewSeconds>") {
+	if !strings.Contains(lastBody, "<ns1:jobID>h1</ns1:jobID>") || !strings.Contains(lastBody, "<ns1:expirationInSeconds>1</ns1:expirationInSeconds>") {
 		t.Errorf("renewal body = %q, want the job id and renewal seconds filled in", lastBody)
 	}
 }
@@ -1130,4 +1130,33 @@ func TestSubmitHostJobRenewsLease(t *testing.T) {
 	waitFor(t, "a lease renewal for the submitted job", func() bool {
 		return renewals.Load() >= 1
 	})
+}
+
+func TestSubmitRenderFinishedBeforeSOAPReply(t *testing.T) {
+	started := make(chan struct{})
+	reply := make(chan struct{})
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/OpenJobEx" {
+			close(started)
+			<-reply
+		} else {
+			t.Errorf("unexpected SOAP action after render finished: %s", call.action)
+		}
+		w.Write([]byte("ok"))
+	})
+
+	result := make(chan error, 1)
+	go func() {
+		result <- p.Submit("job1", "render", "<soap/>")
+	}()
+	<-started
+	p.freeRenderSlot("job1")
+	close(reply)
+
+	if err := <-result; err != nil {
+		t.Errorf("finished render returned a startup error: %v", err)
+	}
+	if p.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
+		t.Error("finished render still holds a slot")
+	}
 }

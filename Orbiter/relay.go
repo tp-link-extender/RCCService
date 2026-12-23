@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -230,7 +231,9 @@ func (r *udpRelay) run() {
 	for {
 		n, clientAddr, err := r.conn.ReadFromUDP(buf)
 		if err != nil {
-			Log(c.InRed(fmt.Sprintf("[relay:%d] read error: %v", r.port, err)))
+			if !errors.Is(err, net.ErrClosed) {
+				Log(c.InRed(fmt.Sprintf("[relay:%d] read error: %v", r.port, err)))
+			}
 			break
 		}
 
@@ -290,7 +293,6 @@ func (r *udpRelay) run() {
 			if err != nil {
 				mu.Unlock()
 				r.logSession(c.InRed(fmt.Sprintf("[relay:%d] failed to dial gameserver %s: %v", r.port, gsAddr.String(), err)))
-
 				continue
 			}
 
