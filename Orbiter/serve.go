@@ -139,6 +139,10 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 
 // fetchServeScript gets a place's serve loadscript from the Site, which only gives it out with the key
 func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
+	return o.fetchServeScriptForMap(id, "")
+}
+
+func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, error) {
 	url := fmt.Sprintf("%s/game/%d/serve", o.cfg.SiteURL, id)
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -147,6 +151,9 @@ func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
 	}
 
 	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
+	if studioMap != "" {
+		req.Header.Set("X-Mercury-Studio-Map", studioMap)
+	}
 
 	res, err := o.site.Do(req)
 	if err != nil {

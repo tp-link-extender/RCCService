@@ -32,6 +32,7 @@ type (
 		cmd *exec.Cmd // studio only
 		stopFn func() error
 		serveScriptFile string // studio only, the private temp file its -script argument loads
+		studioMapFile string
 
 		done chan struct{} // closed once the server has been stopped
 		stopOnce sync.Once
@@ -170,7 +171,7 @@ func (s *gameserver) stop() {
 			s.cmd.Process.Kill()
 		}
 
-		removeServeFile(s.serveScriptFile)
+		s.removeStudioFiles()
 
 		s.relay.close()
 		close(s.done)
@@ -438,6 +439,11 @@ func writeStudioServeFile(exePath string, script []byte) (string, error) {
 	return path, nil
 }
 
+func (s *gameserver) removeStudioFiles() {
+	removeServeFile(s.serveScriptFile)
+	removeServeFile(s.studioMapFile)
+}
+
 // newStudioServer starts a 2013 Studio process with the place's serve script
 func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	exePath := fmt.Sprintf("%s%s/%s", versionPathStart, o.version, exeName)
@@ -452,14 +458,15 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	scriptBody, err := o.fetchServeScript(id)
+	scriptBody, mapPath, err := o.prepareStudioPlace(exePath, id)
 	if err != nil {
 		relay.close()
-		return nil, fmt.Errorf("fetch serve script: %w", err)
+		return nil, fmt.Errorf("prepare Studio place: %w", err)
 	}
 
 	serveFile, err := writeStudioServeFile(exePath, scriptBody)
 	if err != nil {
+		removeServeFile(mapPath)
 		relay.close()
 
 		return nil, fmt.Errorf("write Studio serve script file: %w", err)
@@ -473,6 +480,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 
 	if err := cmd.Start(); err != nil {
 		removeServeFile(serveFile)
+		removeServeFile(mapPath)
 		relay.close()
 
 		return nil, fmt.Errorf("start MercuryStudioBeta.exe: %w", err)
@@ -482,6 +490,8 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	server.cmd = cmd
 	server.pid = cmd.Process.Pid
 	server.serveScriptFile = serveFile
+	server.studioMapFile = mapPath
+	Log(fmt.Sprintf("[start] %d Studio pid %d, version %s, local map %t", id, server.pid, o.version, mapPath != ""))
 
 	return server, nil
 }
@@ -657,7 +667,7 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 	}
 
 	// The listening Studio has read the script. Remove its server ticket from disk.
-	removeServeFile(s.serveScriptFile)
+	s.removeStudioFiles()
 
 	Log(c.InGreen(fmt.Sprintf("[track] %d network - (port %05d) is up and running", id, port)))
 

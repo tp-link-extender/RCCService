@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -229,7 +230,9 @@ func (r *udpRelay) run() {
 	for {
 		n, clientAddr, err := r.conn.ReadFromUDP(buf)
 		if err != nil {
-			Log(c.InRed(fmt.Sprintf("[relay:%d] read error: %v", r.port, err)))
+			if !errors.Is(err, net.ErrClosed) {
+				Log(c.InRed(fmt.Sprintf("[relay:%d] read error: %v", r.port, err)))
+			}
 			break
 		}
 
