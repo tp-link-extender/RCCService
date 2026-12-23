@@ -543,3 +543,48 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 		t.Errorf("the render job was not registered with the pool")
 	}
 }
+
+// RCC answers BatchJobEx only once the render script has finished, so the Completed ping always arrives while the submit is still waiting
+func TestRenderCompletedDuringSubmitIsAccepted(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	defer site.Close()
+
+	var (
+		closes atomic.Int32
+		pingCode atomic.Int32
+	)
+
+	o := testOrbiter(t)
+	pngBody := pngB64(t, 8, 8)
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/CloseJob" {
+			closes.Add(1)
+			return
+		}
+
+		_, rest, _ := strings.Cut(call.body, "/ping/job1/")
+		token, _, _ := strings.Cut(rest, `"`)
+
+		pingCode.Store(int32(serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", "Completed\n"+pngBody).Code))
+		w.Write([]byte("ok"))
+	})
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("http://127.0.0.1:64990/ping/job1")`); rec.Code != http.StatusAccepted {
+		t.Errorf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if code := pingCode.Load(); code != http.StatusOK {
+		t.Errorf("Completed ping = %d, want 200", code)
+	}
+
+	if n := closes.Load(); n != 0 {
+		t.Errorf("a finished render was closed %d times", n)
+	}
+
+	if pool.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
+		t.Errorf("the finished render kept its slot")
+	}
+}

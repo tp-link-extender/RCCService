@@ -56,6 +56,7 @@ type (
 	job struct {
 		id, kind string // "render" or "host"
 		instance *rccInstance // guarded by pool.mu
+		finished bool // guarded by pool.mu, set once a render has reported its result
 		stopRenew chan struct{}
 		stopOnce, closeOnce sync.Once
 	}
@@ -389,7 +390,26 @@ func (p *pool) freeRenderJob(j *job) {
 
 // freeRenderSlot frees a render job's slot once its render has finished
 func (p *pool) freeRenderSlot(id string) {
-	p.freeRenderJob(p.getJob("render", id))
+	j := p.getJob("render", id)
+	if j == nil {
+		return
+	}
+
+	p.mu.Lock()
+
+	j.finished = true
+
+	p.mu.Unlock()
+	p.freeRenderJob(j)
+}
+
+// hasFinished reports whether a render job has reported its result
+func (p *pool) hasFinished(j *job) bool {
+	p.mu.Lock()
+
+	defer p.mu.Unlock()
+
+	return j.finished
 }
 
 // sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
@@ -933,6 +953,12 @@ func (p *pool) Submit(id, kind, soap string) error {
 	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
 	if err != nil {
 		return fail(err)
+	}
+
+	// RCC only answers a render's BatchJobEx once its script has finished, by which time the script has usually reported its result and freed its own slot
+	if p.hasFinished(j) {
+		Log(c.InGreen(fmt.Sprintf("Job %s (%s) finished on instance port %d", id, kind, instance.port)))
+		return nil
 	}
 
 	// a close during OpenJobEx removed the job from the pool while RCC still started it, so close the RCC job too
