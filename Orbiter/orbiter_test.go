@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -270,7 +271,7 @@ func TestDeferredStatusIsAppliedOnRegister(t *testing.T) {
 
 	s := newGameserver(12, engineRCC, &udpRelay{})
 
-	if deferred := o.registerServer(12, s); len(deferred) != 1 || deferred[0][0] != "Ready" {
+	if deferred, _ := o.registerServer(12, s); len(deferred) != 1 || deferred[0][0] != "Ready" {
 		t.Fatalf("deferred = %v, want the Ready status", deferred)
 	}
 
@@ -529,17 +530,17 @@ func TestRemoveServerKeepsANewerServer(t *testing.T) {
 
 func TestReserveStartClaimsOnce(t *testing.T) {
 	o := testOrbiter(t)
-	if !o.reserveStart(5) {
+	if claimed, _ := o.reserveStart(5); !claimed {
 		t.Fatalf("first reserveStart(5) = false, want the claim")
 	}
 
-	if o.reserveStart(5) {
+	if claimed, _ := o.reserveStart(5); claimed {
 		t.Errorf("second reserveStart(5) = true while the first start is in flight")
 	}
 
 	o.abandonStart(5)
 
-	if !o.reserveStart(5) {
+	if claimed, _ := o.reserveStart(5); !claimed {
 		t.Errorf("reserveStart after abandonStart = false, want the claim again")
 	}
 
@@ -550,7 +551,7 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 	running.setStatus(Running)
 	o.registerServer(6, running)
 
-	if o.reserveStart(6) {
+	if claimed, _ := o.reserveStart(6); claimed {
 		t.Errorf("reserveStart claimed a place that is already running")
 	}
 
@@ -559,7 +560,7 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 	closed.stop()
 	o.registerServer(7, closed)
 
-	if !o.reserveStart(7) {
+	if claimed, _ := o.reserveStart(7); !claimed {
 		t.Errorf("reserveStart refused a place whose last server has closed")
 	}
 }
@@ -758,5 +759,110 @@ func TestStreamOfClaimedStart(t *testing.T) {
 				t.Errorf("remaining statuses = %q, %v, want %q", remaining, err, tc.want)
 			}
 		})
+	}
+}
+
+// startSite stands in for the Site's serve route, holding each reply until release is closed
+func startSite(t *testing.T, release <-chan struct{}) (site *httptest.Server, requested <-chan struct{}) {
+	t.Helper()
+
+	reached := make(chan struct{}, 1)
+
+	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+
+		<-release
+		w.Write([]byte(serveLoadscript))
+	}))
+
+	t.Cleanup(site.Close)
+
+	return site, reached
+}
+
+func TestCloseWhileStartingStopsTheServer(t *testing.T) {
+	var (
+		mu sync.Mutex
+		actions []string
+	)
+
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		mu.Lock()
+
+		actions = append(actions, strings.TrimPrefix(call.action, "http://roblox.com/"))
+
+		mu.Unlock()
+		w.Write([]byte("ok"))
+	})
+	inst.kind = "host"
+	release := make(chan struct{})
+	site, requested := startSite(t, release)
+	o := testOrbiter(t)
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+	started := make(chan *httptest.ResponseRecorder, 1)
+
+	go func() {
+		started <- serve(o.privateMux(), "PUT", "/gameserver/24001?engine=rcc", testKey)
+	}()
+
+	<-requested
+
+	if rec := serve(o.privateMux(), "DELETE", "/gameserver/24001", testKey); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE during a start = %d, want 204", rec.Code)
+	}
+
+	// the close must not be undone by a second start joining the one being closed
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/24001?engine=rcc", testKey); rec.Code != http.StatusConflict {
+		t.Errorf("PUT while closing = %d, want 409", rec.Code)
+	}
+
+	close(release)
+
+	if rec := <-started; rec.Code != http.StatusConflict {
+		t.Errorf("PUT closed during its start = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if server, start := o.streamServer(24001); server != nil || start != nil {
+		t.Errorf("a server closed during its start is still tracked")
+	}
+
+	mu.Lock()
+
+	defer mu.Unlock()
+
+	if got := strings.Join(actions, ","); got != "OpenJobEx,CloseJob" {
+		t.Errorf("RCC calls = %s, want the job opened then closed", got)
+	}
+}
+
+func TestConcurrentPortCollidingStartsClaimOnce(t *testing.T) {
+	for range 200 {
+		o := testOrbiter(t)
+		results := make(chan bool, 2)
+
+		for _, id := range []int{9, 25009} {
+			go func() {
+				claimed, _ := o.reserveStart(id)
+				results <- claimed
+			}()
+		}
+
+		if first, second := <-results, <-results; first == second {
+			t.Fatalf("colliding starts claimed = %v and %v, want exactly one", first, second)
+		}
+	}
+}
+
+func TestStatusIsHeldForANewStartOverAClosedServer(t *testing.T) {
+	o := testOrbiter(t)
+	old := newGameserver(8, engineRCC, &udpRelay{})
+
+	o.registerServer(8, old)
+	old.setStatus(Closed)
+	o.reserveStart(8)
+
+	if s := o.deferOrGet(8, []string{"Ready"}); s != nil || len(o.pending[8]) != 1 {
+		t.Errorf("the new start's Ready status went to the closed server")
 	}
 }

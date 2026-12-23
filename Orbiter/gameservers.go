@@ -53,6 +53,7 @@ type (
 	gameserverStart struct {
 		done chan struct{}
 		server *gameserver // published before done is closed, nil on failure
+		closing bool // guarded by gsMu, set when a close arrives before the server is registered
 	}
 )
 
@@ -274,6 +275,20 @@ func (o *orbiter) gameserverByID(id int) (*gameserver, <-chan struct{}) {
 	return o.servers[id], o.added
 }
 
+// requestClose returns the registered server to stop. A place that's still starting has none, so its start is marked instead, and stops its server as soon as there is one
+func (o *orbiter) requestClose(id int) *gameserver {
+	o.gsMu.Lock()
+
+	defer o.gsMu.Unlock()
+
+	if start := o.starting[id]; start != nil {
+		start.closing = true
+		return nil
+	}
+
+	return o.servers[id]
+}
+
 // closeRoute closes a gameserver. Closing one that isn't running also succeeds
 func (o *orbiter) closeRoute(w http.ResponseWriter, r *http.Request) {
 	id, ok := gameserverID(w, r)
@@ -283,7 +298,7 @@ func (o *orbiter) closeRoute(w http.ResponseWriter, r *http.Request) {
 
 	Log(fmt.Sprintf("[close] %d request received", id))
 
-	if server, _ := o.gameserverByID(id); server != nil {
+	if server := o.requestClose(id); server != nil {
 		server.stop()
 		Log(fmt.Sprintf("[close] %d closed", id))
 	}
@@ -364,38 +379,20 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	return server, nil
 }
 
-// portConflict returns another running or starting place id whose gameserver port collides with id's, if any
-func (o *orbiter) portConflict(id int) (int, bool) {
-	port := idToPort(id)
-
+// registerServer makes a started server visible and returns the statuses that arrived before it. It reports false, and registers nothing, when the place was closed while it was starting
+func (o *orbiter) registerServer(id int, s *gameserver) (deferred [][]string, ok bool) {
 	o.gsMu.Lock()
 
 	defer o.gsMu.Unlock()
 
-	for other := range o.starting {
-		if other != id && idToPort(other) == port {
-			return other, true
-		}
+	start := o.starting[id]
+	if start != nil && start.closing {
+		return nil, false
 	}
-
-	for other, s := range o.servers {
-		if other != id && s.status() != Closed && idToPort(other) == port {
-			return other, true
-		}
-	}
-
-	return 0, false
-}
-
-// registerServer makes a started server visible and returns the statuses that arrived before it
-func (o *orbiter) registerServer(id int, s *gameserver) [][]string {
-	o.gsMu.Lock()
-
-	defer o.gsMu.Unlock()
 
 	o.servers[id] = s
 
-	if start := o.starting[id]; start != nil {
+	if start != nil {
 		start.server = s
 		close(start.done)
 		delete(o.starting, id)
@@ -403,11 +400,11 @@ func (o *orbiter) registerServer(id int, s *gameserver) [][]string {
 	close(o.added)
 
 	o.added = make(chan struct{})
-	deferred := o.pending[id]
+	deferred = o.pending[id]
 
 	delete(o.pending, id)
 
-	return deferred
+	return deferred, true
 }
 
 // removeServer forgets a server once its tracker has finished with it. A newer server under the same id is left alone
@@ -421,23 +418,46 @@ func (o *orbiter) removeServer(id int, s *gameserver) {
 	}
 }
 
-// reserveStart claims the start of a place. It reports false when the place is already running or starting
-func (o *orbiter) reserveStart(id int) bool {
+// reserveStart claims the start of a place. It reports false when the place is already running or starting, and an error when it can't be started yet. The port check and the claim share one lock, so 2 places on the same port can't both be claimed
+func (o *orbiter) reserveStart(id int) (bool, error) {
+	port := idToPort(id)
+
 	o.gsMu.Lock()
 
 	defer o.gsMu.Unlock()
 
+	for other := range o.starting {
+		if other != id && idToPort(other) == port {
+			return false, fmt.Errorf("gameserver id %d shares port %d with gameserver %d", id, port, other)
+		}
+	}
+
+	for other, s := range o.servers {
+		if other != id && s.status() != Closed && idToPort(other) == port {
+			return false, fmt.Errorf("gameserver id %d shares port %d with gameserver %d", id, port, other)
+		}
+	}
+
 	if s := o.servers[id]; s != nil && s.status() != Closed {
-		return false
+		return false, nil
 	}
 
-	if _, busy := o.starting[id]; busy {
-		return false
+	if start := o.starting[id]; start != nil {
+		if start.closing {
+			return false, fmt.Errorf("gameserver %d is closing", id)
+		}
+
+		return false, nil
 	}
 
-	o.starting[id] = &gameserverStart{done: make(chan struct{})}
+	// a closed server which is still being torn down must not take the new server's statuses
+	delete(o.servers, id)
 
-	return true
+	o.starting[id] = &gameserverStart{
+		done: make(chan struct{}),
+	}
+
+	return true, nil
 }
 
 // streamRoute is the public status stream: an SSE event per state change until the server is running
@@ -795,14 +815,15 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 
 	Log(fmt.Sprintf("[start] %d request received (%s)", id, engine))
 
-	if other, conflict := o.portConflict(id); conflict {
-		Log(c.InRed(fmt.Sprintf("[start] %d shares port %d with gameserver %d", id, idToPort(id), other)))
-		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver id %d shares port %d with gameserver %d", id, idToPort(id), other))
+	claimed, err := o.reserveStart(id)
+	if err != nil {
+		Log(c.InRed("[start] " + err.Error()))
+		writeError(w, http.StatusConflict, err.Error())
 
 		return
 	}
 
-	if !o.reserveStart(id) {
+	if !claimed {
 		Log(fmt.Sprintf("[start] %d already running or starting", id))
 		w.WriteHeader(http.StatusAccepted)
 
@@ -818,7 +839,21 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, data := range o.registerServer(id, server) {
+	deferred, ok := o.registerServer(id, server)
+	if !ok {
+		// the claim is held until the server has stopped, so a new start can't collide with its port
+		server.stop()
+		o.abandonStart(id)
+
+		go o.track(server, id)
+
+		Log(c.InYellow(fmt.Sprintf("[start] %d was closed while it was starting", id)))
+		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver %d was closed while it was starting", id))
+
+		return
+	}
+
+	for _, data := range deferred {
 		o.applyStatus(server, data)
 	}
 
