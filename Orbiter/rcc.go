@@ -287,11 +287,6 @@ func (p *pool) freeRenderSlot(id string) {
 
 // sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
 func (p *pool) sleep(d time.Duration) bool {
-	if p.stop == nil {
-		time.Sleep(d)
-		return true
-	}
-
 	timer := time.NewTimer(d)
 
 	defer timer.Stop()
@@ -306,10 +301,6 @@ func (p *pool) sleep(d time.Duration) bool {
 
 // stopped reports whether the pool has begun shutting down
 func (p *pool) stopped() bool {
-	if p.stop == nil {
-		return false
-	}
-
 	select {
 	case <-p.stop:
 		return true
@@ -336,9 +327,7 @@ func (p *pool) idleShutdown(instance *rccInstance) {
 func (p *pool) shutdown() {
 	p.shutdownOnce.Do(func() {
 		p.mu.Lock()
-		if p.stop != nil {
-			close(p.stop)
-		}
+		close(p.stop)
 
 		instances := slices.Clone(p.instances)
 
