@@ -1,11 +1,13 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStudioScriptArgEscapesPathsForLua(t *testing.T) {
@@ -132,5 +134,28 @@ func TestStudioCommandUsesVersionDirectoryAndHostedEnvironment(t *testing.T) {
 	}
 	if os.Getenv("MARINER_WEBVIEW_CEF") != "1" {
 		t.Fatal("changed parent environment")
+	}
+}
+
+func TestWaitForFreePort(t *testing.T) {
+	held, err := net.ListenPacket(proto, ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer held.Close()
+
+	port := held.LocalAddr().(*net.UDPAddr).Port
+
+	if waitForFreePort(port, 150*time.Millisecond) {
+		t.Errorf("port %d counted as free while it was held", port)
+	}
+
+	time.AfterFunc(100*time.Millisecond, func() {
+		held.Close()
+	})
+
+	if !waitForFreePort(port, 3*time.Second) {
+		t.Errorf("port %d was not free after it was released", port)
 	}
 }

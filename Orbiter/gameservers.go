@@ -73,6 +73,9 @@ const (
 	// a hosted RCC server is only stopped once the engine has been silent this long. Its heartbeat arrives about every 30 seconds
 	rccGracePeriod = 90 * time.Second
 
+	// how long a start waits for the place's port to be free, as a killed Studio can take a moment to let go of it
+	portFreeTimeout = 3 * time.Second
+
 	// how many statuses are held for a place that's still starting
 	maxPendingStatuses = 16
 )
@@ -96,6 +99,17 @@ func CheckServerUp(port int) bool {
 	conn.Close()
 
 	return false
+}
+
+// waitForFreePort waits up to timeout for a UDP port to be free, and reports whether it is
+func waitForFreePort(port int, timeout time.Duration) bool {
+	for deadline := time.Now().Add(timeout); CheckServerUp(port); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // info reads what the Site's list needs
@@ -794,6 +808,11 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	// eh it still (kinda) makes sense to have this stat
 	if _, err := os.Stat(exePath); err != nil {
 		return nil, fmt.Errorf("retrieve studio executable metadata: %w", err)
+	}
+
+	// the tracker takes a bound port to mean that Studio is up, so one held by something else, such as a Studio which outlived a crashed Orbiter, would pass for the new server
+	if port := idToPort(id); !waitForFreePort(port, portFreeTimeout) {
+		return nil, fmt.Errorf("port %d is already in use", port)
 	}
 
 	relay, err := startRelay(id)
