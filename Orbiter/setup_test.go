@@ -141,8 +141,8 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 		return &buf
 	}
 
-	if err := extractVersionLimited(build(t, "file.txt"), t.TempDir(), 100, 10); err == nil || !strings.Contains(err.Error(), "exceeds 100 bytes") {
-		t.Errorf("byte-limited extraction = %v, want an exceeded bytes error", err)
+	if err := extractVersionLimited(build(t, "file.txt"), t.TempDir(), 100, 10); !errors.Is(err, errExtractTooLarge) {
+		t.Errorf("byte-limited extraction = %v, want errExtractTooLarge", err)
 	}
 
 	if err := extractVersionLimited(build(t, "a", "b", "c"), t.TempDir(), 4096, 2); err == nil || !strings.Contains(err.Error(), "more than 2 entries") {

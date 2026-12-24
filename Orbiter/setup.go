@@ -33,7 +33,6 @@ type (
 	limitReader struct {
 		r io.Reader
 		remaining int64
-		exceeded bool
 		err error
 	}
 
@@ -143,10 +142,6 @@ func extractVersionLimited(r io.Reader, dir string, maxBytes int64, maxEntries i
 		}
 
 		if err != nil {
-			if limited.exceeded {
-				return fmt.Errorf("version archive exceeds %d bytes: %w", maxBytes, errExtractTooLarge)
-			}
-
 			return fmt.Errorf("read tar header: %w", err)
 		}
 
@@ -169,10 +164,6 @@ func extractVersionLimited(r io.Reader, dir string, maxBytes int64, maxEntries i
 
 			if _, err := io.Copy(f, tr); err != nil {
 				f.Close()
-
-				if limited.exceeded {
-					return fmt.Errorf("version archive exceeds %d bytes: %w", maxBytes, errExtractTooLarge)
-				}
 
 				return fmt.Errorf("write file: %w", err)
 			}
@@ -206,8 +197,6 @@ func (l *limitReader) Read(p []byte) (int, error) {
 	l.remaining -= int64(n)
 
 	if l.remaining < 0 {
-		l.exceeded = true
-
 		return 0, l.err
 	}
 
@@ -382,12 +371,9 @@ func versionInstalled(version string) bool {
 	return err == nil
 }
 
-// installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it, replacing any unfinished install
-func installSetupEntry(baseURL, platform string, entry setupYear) error {
-	version := entry.Version
-	versionDir := versionPathStart + version
-
-	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s/%s", baseURL, setupClientYear, platform, version))
+// downloadSetupArchive writes a manifest entry's archive to dst, after which its size and hash are known to match
+func downloadSetupArchive(url string, entry setupYear, dst io.Writer) error {
+	res, err := setupClient.Get(url)
 	if err != nil {
 		return fmt.Errorf("get version from setup: %w", err)
 	}
@@ -395,76 +381,47 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 	defer res.Body.Close()
 
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("get version %s from setup: unexpected status %s", version, res.Status)
+		return fmt.Errorf("get version %s from setup: unexpected status %s", entry.Version, res.Status)
 	}
 
 	if res.ContentLength > maxSetupDownloadBytes {
-		return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
+		return errSetupDownloadTooLarge
 	}
 
 	Log(c.InPurple("Get successful, downloading and extracting..."))
 
-	versionsDir := filepath.Dir(versionDir)
+	hasher := sha3.New256()
 
-	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
-		return fmt.Errorf("create versions directory: %w", err)
-	}
-
-	removeLeftovers(setupLeftovers)
-
-	archiveFile, err := os.CreateTemp(versionsDir, ".setup-archive-*")
-	if err != nil {
-		return fmt.Errorf("create temporary archive file: %w", err)
-	}
-
-	archivePath := archiveFile.Name()
-
-	defer os.Remove(archivePath)
-
-	archive := &limitReader{
+	written, err := io.Copy(io.MultiWriter(dst, hasher), &limitReader{
 		r: res.Body,
 		remaining: maxSetupDownloadBytes,
 		err: errSetupDownloadTooLarge,
-	}
-	hasher := sha3.New256()
-
-	written, err := io.Copy(io.MultiWriter(archiveFile, hasher), archive)
+	})
 	if err != nil {
-		archiveFile.Close()
-
-		if archive.exceeded {
-			return fmt.Errorf("setup download exceeds %d bytes: %w", maxSetupDownloadBytes, errSetupDownloadTooLarge)
-		}
-
 		return fmt.Errorf("read setup archive: %w", err)
 	}
 
 	if written != entry.Size {
-		archiveFile.Close()
 		return fmt.Errorf("setup archive size %d does not match manifest size %d", written, entry.Size)
 	}
 
 	if hex.EncodeToString(hasher.Sum(nil)) != entry.Hash {
-		archiveFile.Close()
 		return errors.New("setup archive hash does not match manifest hash")
 	}
 
-	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
-		archiveFile.Close()
-		return fmt.Errorf("rewind setup archive: %w", err)
-	}
+	return nil
+}
 
-	gz, err := gzip.NewReader(archiveFile)
+// extractSetupArchive installs a version from its gzipped archive. It's extracted next to its final location, then renamed, so a failure never leaves a directory that looks installed
+func extractSetupArchive(archive io.Reader, versionDir string) error {
+	gz, err := gzip.NewReader(archive)
 	if err != nil {
-		archiveFile.Close()
 		return fmt.Errorf("create gzip reader: %w", err)
 	}
 
 	defer gz.Close()
-	defer archiveFile.Close()
 
-	// extract next to the final location, then rename, so a failed download never leaves a directory that looks installed
-	tempDir, err := os.MkdirTemp(versionsDir, filepath.Base(versionDir)+".tmp-")
+	tempDir, err := os.MkdirTemp(filepath.Dir(versionDir), filepath.Base(versionDir)+".tmp-")
 	if err != nil {
 		return fmt.Errorf("create temporary version directory: %w", err)
 	}
@@ -491,7 +448,42 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 		return fmt.Errorf("move version into place: %w", err)
 	}
 
-	Log(c.InGreen(fmt.Sprintf("Version %s downloaded and extracted successfully", version)))
+	return nil
+}
+
+// installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it, replacing any unfinished install
+func installSetupEntry(baseURL, platform string, entry setupYear) error {
+	versionDir := versionPathStart + entry.Version
+	versionsDir := filepath.Dir(versionDir)
+
+	if err := os.MkdirAll(versionsDir, 0o755); err != nil {
+		return fmt.Errorf("create versions directory: %w", err)
+	}
+
+	removeLeftovers(setupLeftovers)
+
+	archive, err := os.CreateTemp(versionsDir, ".setup-archive-*")
+	if err != nil {
+		return fmt.Errorf("create temporary archive file: %w", err)
+	}
+
+	// closed first, as Windows won't remove an open file
+	defer os.Remove(archive.Name())
+	defer archive.Close()
+
+	if err := downloadSetupArchive(fmt.Sprintf("%s/%s/%s/%s", baseURL, setupClientYear, platform, entry.Version), entry, archive); err != nil {
+		return err
+	}
+
+	if _, err := archive.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind setup archive: %w", err)
+	}
+
+	if err := extractSetupArchive(archive, versionDir); err != nil {
+		return err
+	}
+
+	Log(c.InGreen(fmt.Sprintf("Version %s downloaded and extracted successfully", entry.Version)))
 
 	return nil
 }
