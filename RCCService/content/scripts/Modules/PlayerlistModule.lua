@@ -319,10 +319,8 @@ local function getMembershipIcon(player)
 		else
 			local userIdStr = tostring(player.userId)
 			local membershipType = player.MembershipType
-			print("test")
 			if ADMINS[string.lower(player.Name)] ~= nil then
 				if ADMINS[string.lower(player.Name)] == 1 then
-					print("test")
 					return path "http://www.mercs.dev/asset?id=6923330951"
 				end
 				return ADMINS[userIdStr]
