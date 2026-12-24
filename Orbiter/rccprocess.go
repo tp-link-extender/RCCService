@@ -210,14 +210,14 @@ func spawnAlive(i *rccInstance) bool {
 		return strings.Contains(string(out), "RCCService.exe")
 	}
 
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `if (Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(i.port)+`') }) { Write-Output alive }`).Output()
+	pid, err := findPid(i.port)
 	if err != nil {
 		// if the check can't run, be conservative and let the instance live
 		Log(c.InYellow(fmt.Sprintf("Liveness check failed for instance %d: %v", i.port, err)))
 		return true
 	}
 
-	return strings.TrimSpace(string(out)) == "alive"
+	return pid > 0
 }
 
 // spawnDetached launches an RCCService instance exactly like a manual start: a fully detached, separate console process. Liveness is polled instead of waiting on process handles
