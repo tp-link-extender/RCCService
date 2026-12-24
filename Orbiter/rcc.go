@@ -775,10 +775,18 @@ func (p *pool) run(i *rccInstance) {
 
 		i.mu.Lock()
 
+		// only render instances restart themselves; a host instance that stopped is finished. It's marked dead along with losing its jobs, so it can't be given another one in between
+		if i.kind != "render" {
+			i.alive = false
+		}
+
 		alive := i.alive
 
 		// a restarted process has to open its SOAP port again before submits can reach it
 		i.started = false
+
+		// Windows may give the old pid to an unrelated process, which a later kill must not stop
+		i.pid = 0
 
 		// if the process stopped, all of its jobs died with it: free them up (renders can be re-requested by the Site, and hosts are culled by the gameserver trackers)
 		lost := make([]*job, 0, len(i.jobs))
@@ -796,17 +804,6 @@ func (p *pool) run(i *rccInstance) {
 		}
 
 		if !alive {
-			return
-		}
-
-		// only render instances restart themselves; a host instance that stopped is finished, so mark it dead and let the pool forget it
-		if i.kind != "render" {
-			i.mu.Lock()
-
-			i.alive = false
-
-			i.mu.Unlock()
-
 			return
 		}
 
@@ -866,16 +863,20 @@ func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 	return instance, nil
 }
 
-// waitForRCC polls an instance's SOAP port until it responds
-func waitForRCC(port int) error {
+// waitForRCC polls an instance's SOAP port until it responds. It gives up early once the instance is dead, or has lost the job j (if there is one) in a crash
+func (p *pool) waitForRCC(i *rccInstance, j *job) error {
 	for start := time.Now(); time.Since(start) < rccStartTimeout; time.Sleep(100 * time.Millisecond) {
-		if res, err := rccProbeClient.Get(fmt.Sprintf("http://localhost:%d", port)); err == nil {
+		if !i.isAlive() || j != nil && p.getJob(j.kind, j.id) != j {
+			return fmt.Errorf("RCC instance on port %d stopped before it responded", i.port)
+		}
+
+		if res, err := rccProbeClient.Get(fmt.Sprintf("http://localhost:%d", i.port)); err == nil {
 			res.Body.Close()
 			return nil
 		}
 	}
 
-	return fmt.Errorf("RCC instance on port %d did not respond within %s", port, rccStartTimeout)
+	return fmt.Errorf("RCC instance on port %d did not respond within %s", i.port, rccStartTimeout)
 }
 
 // Submit adds a job to the pool, sends the SOAP request to an instance (spawning a new instance if they're all full), and starts lease renewal for host jobs
@@ -931,11 +932,6 @@ func (p *pool) Submit(id, kind, soap string) error {
 		}
 	}
 
-	// a close request for the same ID may have removed the job while an instance was found
-	if p.getJob(kind, id) != j {
-		return fail(errors.New("job " + id + " was closed before it started"))
-	}
-
 	instance.mu.Lock()
 
 	started := instance.started
@@ -943,7 +939,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 	instance.mu.Unlock()
 
 	if !started {
-		if err := waitForRCC(instance.port); err != nil {
+		if err := p.waitForRCC(instance, j); err != nil {
 			return fail(err)
 		}
 
@@ -952,6 +948,11 @@ func (p *pool) Submit(id, kind, soap string) error {
 		instance.started = true
 
 		instance.mu.Unlock()
+	}
+
+	// a close request for the same id, or a crash, may have removed the job while its instance was found and started
+	if p.getJob(kind, id) != j {
+		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 
 	// on a fault the job doesn't count as active, so fail undoes the submit
@@ -1006,7 +1007,7 @@ func (p *pool) start() error {
 
 	Log(c.InPurple("Waiting for RCCService to start..."))
 
-	if err := waitForRCC(instance.port); err != nil {
+	if err := p.waitForRCC(instance, nil); err != nil {
 		return err
 	}
 

@@ -731,9 +731,9 @@ func TestWaitForRCCResponds(t *testing.T) {
 
 	defer srv.Close()
 
-	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	inst := testInstance(srv.Listener.Addr().(*net.TCPAddr).Port, "render", true, 0)
 
-	if err := waitForRCC(port); err != nil {
+	if err := (&pool{}).waitForRCC(inst, nil); err != nil {
 		t.Errorf("waitForRCC on a live port = %v", err)
 	}
 }
@@ -1236,5 +1236,32 @@ func TestIdleShutdownNeverKillsAnInstanceWithAJob(t *testing.T) {
 		if ok := <-picked; ok && !inst.isAlive() {
 			t.Fatal("an instance was given a job and then shut down as empty")
 		}
+	}
+}
+
+func TestSubmitStopsWaitingForADeadInstance(t *testing.T) {
+	inst := testInstance(1, "host", true, 0)
+	p := &pool{
+		maxJobs: 3,
+		client: &http.Client{},
+		jobs: map[string]*job{},
+		instances: []*rccInstance{inst},
+	}
+	result := make(chan error, 1)
+
+	go func() {
+		result <- p.Submit("1", "host", "<soap/>")
+	}()
+
+	time.Sleep(200 * time.Millisecond)
+	inst.kill()
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Error("a submit to a dead instance succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the submit still waits for an instance which has died")
 	}
 }
