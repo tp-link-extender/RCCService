@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,12 +46,7 @@ func (o *orbiter) prepareStudioPlace(exePath string, id int) ([]byte, string, er
 }
 
 func (o *orbiter) downloadStudioPlace(id int, dst io.Writer) error {
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/game/%d", o.cfg.SiteURL, id), nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
-	res, err := o.site.Do(req)
+	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d", id), nil)
 	if err != nil {
 		return err
 	}

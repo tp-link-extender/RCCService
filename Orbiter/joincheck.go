@@ -37,15 +37,7 @@ func (o *orbiter) validateJoinRoute(w http.ResponseWriter, r *http.Request) {
 		"placeId": {strconv.Itoa(id)},
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, o.cfg.SiteURL+"/api/game/validatejoin?"+values.Encode(), nil)
-	if err != nil {
-		writeJoinResult(w, false)
-		return
-	}
-
-	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
-
-	res, err := o.site.Do(req)
+	res, err := o.siteRequest(r.Context(), http.MethodGet, "/api/game/validatejoin?"+values.Encode(), nil)
 	if err != nil {
 		writeJoinResult(w, false)
 		return

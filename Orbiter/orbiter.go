@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -77,6 +79,22 @@ func keyMatches(r *http.Request, key string) bool {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 
 	return ok && subtle.ConstantTimeCompare([]byte(token), []byte(key)) == 1
+}
+
+// siteRequest calls a path on the Site with the Orbiter's key. The caller closes the response's body
+func (o *orbiter) siteRequest(ctx context.Context, method, path string, body io.Reader, headers ...string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, o.cfg.SiteURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
+
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+
+	return o.site.Do(req)
 }
 
 func newOrbiter(cfg config, version string) *orbiter {

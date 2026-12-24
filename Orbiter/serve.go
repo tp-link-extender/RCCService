@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -158,19 +159,13 @@ func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
 }
 
 func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, error) {
-	url := fmt.Sprintf("%s/game/%d/serve", o.cfg.SiteURL, id)
+	var headers []string
 
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build serve request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
 	if studioMap != "" {
-		req.Header.Set("X-Mercury-Studio-Map", studioMap)
+		headers = []string{"X-Mercury-Studio-Map", studioMap}
 	}
 
-	res, err := o.site.Do(req)
+	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d/serve", id), nil, headers...)
 	if err != nil {
 		return nil, fmt.Errorf("fetch serve script: %w", err)
 	}

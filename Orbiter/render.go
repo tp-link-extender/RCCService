@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -171,15 +172,7 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 
 // postRenderUpdate reports a render's progress to the Site's render update route
 func (o *orbiter) postRenderUpdate(id string, payload []byte) error {
-	req, err := http.NewRequest(http.MethodPost, o.cfg.SiteURL+"/api/render/update/"+id, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
-
-	res, err := o.site.Do(req)
+	res, err := o.siteRequest(context.Background(), http.MethodPost, "/api/render/update/"+id, bytes.NewReader(payload), "Content-Type", "application/octet-stream")
 	if err != nil {
 		return err
 	}
