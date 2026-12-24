@@ -134,21 +134,6 @@ func (i *rccInstance) isAlive() bool {
 	return i.alive
 }
 
-// retire marks an instance dead if it holds no jobs, and reports whether it did. Both happen under the lock pickInstance places jobs with, so an instance can't be given a job and then killed for being empty
-func (i *rccInstance) retire() bool {
-	i.mu.Lock()
-
-	defer i.mu.Unlock()
-
-	if !i.alive || len(i.jobs) > 0 {
-		return false
-	}
-
-	i.alive = false
-
-	return true
-}
-
 // kill stops an instance: alive=false, then removes the process itself
 func (i *rccInstance) kill() {
 	i.mu.Lock()
@@ -169,6 +154,21 @@ func (i *rccInstance) kill() {
 	}
 
 	Log(c.InYellow(fmt.Sprintf("RCCService instance on port %d shut down", i.port)))
+}
+
+// retire marks an instance dead if it holds no jobs, and reports whether it did. Both happen under the lock pickInstance places jobs with, so an instance can't be given a job and then killed for being empty
+func (i *rccInstance) retire() bool {
+	i.mu.Lock()
+
+	defer i.mu.Unlock()
+
+	if !i.alive || len(i.jobs) > 0 {
+		return false
+	}
+
+	i.alive = false
+
+	return true
 }
 
 // trackPid finds the pid of a detached instance, so it can be killed later. It reports whether the process appeared at all within the polling window.

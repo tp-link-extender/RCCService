@@ -81,24 +81,9 @@ func keyMatches(r *http.Request, key string) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(token), []byte(key)) == 1
 }
 
-// siteRequest calls a path on the Site with the Orbiter's key. The caller closes the response's body
-func (o *orbiter) siteRequest(ctx context.Context, method, path string, body io.Reader, headers ...string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, o.cfg.SiteURL+path, body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
-
-	for i := 0; i < len(headers); i += 2 {
-		req.Header.Set(headers[i], headers[i+1])
-	}
-
-	return o.site.Do(req)
-}
-
 func newOrbiter(cfg config, version string) *orbiter {
 	privatePortReserved := privatePort
+
 	if port, err := addrPort(cfg.PrivateAddr); err == nil {
 		privatePortReserved = port
 	}
@@ -137,6 +122,54 @@ func (o *orbiter) publicMux() http.Handler {
 	mux.HandleFunc("GET /{id}", o.streamRoute)
 
 	return mux
+}
+
+// shutdown stops the engines the Orbiter started, which would otherwise outlive it and keep their ports
+func (o *orbiter) shutdown() {
+	o.gsMu.Lock()
+
+	o.stopping = true
+
+	for _, start := range o.starting {
+		start.closing = true
+
+		// started, but not registered yet
+		if start.cmd != nil {
+			start.cmd.Process.Kill()
+		}
+	}
+
+	studios := make([]*gameserver, 0, len(o.servers))
+
+	for _, s := range o.servers {
+		if s.engine == engineStudio {
+			studios = append(studios, s)
+		}
+	}
+	o.gsMu.Unlock()
+
+	for _, s := range studios {
+		s.stop()
+	}
+
+	// RCC gameservers end with their instances
+	o.pool.shutdown()
+}
+
+// siteRequest calls a path on the Site with the Orbiter's key. The caller closes the response's body
+func (o *orbiter) siteRequest(ctx context.Context, method, path string, body io.Reader, headers ...string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, o.cfg.SiteURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
+
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+
+	return o.site.Do(req)
 }
 
 // writeError sends the contract's error body: {"error": "<message>"}
@@ -192,36 +225,4 @@ func renderID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	}
 
 	return id, true
-}
-
-// shutdown stops the engines the Orbiter started, which would otherwise outlive it and keep their ports
-func (o *orbiter) shutdown() {
-	o.gsMu.Lock()
-
-	o.stopping = true
-
-	for _, start := range o.starting {
-		start.closing = true
-
-		// started, but not registered yet
-		if start.cmd != nil {
-			start.cmd.Process.Kill()
-		}
-	}
-
-	studios := make([]*gameserver, 0, len(o.servers))
-
-	for _, s := range o.servers {
-		if s.engine == engineStudio {
-			studios = append(studios, s)
-		}
-	}
-	o.gsMu.Unlock()
-
-	for _, s := range studios {
-		s.stop()
-	}
-
-	// RCC gameservers end with their instances
-	o.pool.shutdown()
 }

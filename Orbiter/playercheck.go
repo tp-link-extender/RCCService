@@ -16,6 +16,13 @@ import (
 	c "github.com/TwiN/go-color"
 )
 
+// playerCheck holds what the Site last said about a gameserver's admitted players. It lives and dies with its gameserver
+type playerCheck struct {
+	mu sync.Mutex
+	asking bool // a question to the Site is in flight
+	remove map[string]bool // the tickets of the players to remove
+}
+
 const (
 	// maxCheckTickets is the most join tickets one player check may ask about
 	maxCheckTickets = 200
@@ -29,58 +36,6 @@ const (
 
 // joinTicketPattern matches a join ticket
 var joinTicketPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
-// playerCheck holds what the Site last said about a gameserver's admitted players. It lives and dies with its gameserver
-type playerCheck struct {
-	mu sync.Mutex
-	asking bool // a question to the Site is in flight
-	remove map[string]bool // the tickets of the players to remove
-}
-
-// answer returns which of tickets the Site last said to remove. It never waits for the Site, and reports whether the caller should ask it again
-func (p *playerCheck) answer(tickets []string) (remove []string, ask bool) {
-	p.mu.Lock()
-
-	defer p.mu.Unlock()
-
-	for _, ticket := range tickets {
-		if p.remove[ticket] {
-			remove = append(remove, ticket)
-		}
-	}
-
-	ask = !p.asking
-	p.asking = true
-
-	return remove, ask
-}
-
-// update records the Site's answer to the question in flight
-func (p *playerCheck) update(remove map[string]bool) {
-	p.mu.Lock()
-
-	defer p.mu.Unlock()
-
-	p.asking = false
-	p.remove = remove
-}
-
-// parseTickets reads a player check's body, a JSON array of join tickets
-func parseTickets(body []byte) ([]string, bool) {
-	var tickets []string
-
-	if err := json.Unmarshal(body, &tickets); err != nil || len(tickets) > maxCheckTickets {
-		return nil, false
-	}
-
-	for _, ticket := range tickets {
-		if !joinTicketPattern.MatchString(ticket) {
-			return nil, false
-		}
-	}
-
-	return tickets, true
-}
 
 // fetchRemovedPlayers asks the Site which of a place's admitted players must be removed, by their join tickets
 func (o *orbiter) fetchRemovedPlayers(id int, tickets []string) (map[string]bool, error) {
@@ -119,6 +74,50 @@ func (o *orbiter) fetchRemovedPlayers(id int, tickets []string) (map[string]bool
 	}
 
 	return remove, nil
+}
+
+// parseTickets reads a player check's body, a JSON array of join tickets
+func parseTickets(body []byte) ([]string, bool) {
+	var tickets []string
+	if err := json.Unmarshal(body, &tickets); err != nil || len(tickets) > maxCheckTickets {
+		return nil, false
+	}
+
+	for _, ticket := range tickets {
+		if !joinTicketPattern.MatchString(ticket) {
+			return nil, false
+		}
+	}
+
+	return tickets, true
+}
+
+// answer returns which of tickets the Site last said to remove. It never waits for the Site, and reports whether the caller should ask it again
+func (p *playerCheck) answer(tickets []string) (remove []string, ask bool) {
+	p.mu.Lock()
+
+	defer p.mu.Unlock()
+
+	for _, ticket := range tickets {
+		if p.remove[ticket] {
+			remove = append(remove, ticket)
+		}
+	}
+
+	ask = !p.asking
+	p.asking = true
+
+	return remove, ask
+}
+
+// update records the Site's answer to the question in flight
+func (p *playerCheck) update(remove map[string]bool) {
+	p.mu.Lock()
+
+	defer p.mu.Unlock()
+
+	p.asking = false
+	p.remove = remove
 }
 
 // checkPlayersRoute tells an RCC gameserver which of the players it admitted to remove, such as those banned since they joined.

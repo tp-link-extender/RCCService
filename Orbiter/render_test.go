@@ -74,6 +74,31 @@ func TestEncodeRenderUpdateRendering(t *testing.T) {
 	}
 }
 
+func TestPlaceRender(t *testing.T) {
+	var buf bytes.Buffer
+
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1280, 720))); err != nil {
+		t.Fatal(err)
+	}
+
+	callback := func(b []byte) []byte {
+		return []byte("CompletedPlace\n" + base64.StdEncoding.EncodeToString(b))
+	}
+	got, err := buildRenderUpdate(callback(buf.Bytes()))
+
+	if err != nil || !bytes.Equal(got, encodeRenderUpdate("Completed", buf.Bytes(), nil)) {
+		t.Fatalf("place frame changed or failed: %v", err)
+	}
+
+	if _, err := buildRenderUpdate(callback(buf.Bytes()[:50])); !errors.Is(err, errBadCallback) {
+		t.Fatal("accepted truncated PNG")
+	}
+
+	if got, err := buildRenderUpdate([]byte("Error")); err != nil || string(got) != "Error\n" {
+		t.Fatalf("failed render: %q %v", got, err)
+	}
+}
+
 func TestPostRenderUpdateContract(t *testing.T) {
 	var (
 		gotPath, gotType, gotAuth string
@@ -394,6 +419,78 @@ func TestDuplicateRenderKeepsTheFirstRunsToken(t *testing.T) {
 	}
 }
 
+// render scripts upload their result up to 3 times, so a failed report to the Site must leave the token usable
+func TestRenderCompletedCanBeRetriedAfterTheSiteFails(t *testing.T) {
+	var siteCalls atomic.Int32
+
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if siteCalls.Add(1) == 1 {
+			http.Error(w, "restarting", http.StatusBadGateway)
+		}
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+	token, _ := o.issuePingToken(renderPingKey("job1"))
+	body := "Completed\n" + pngB64(t, 8, 8)
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusInternalServerError {
+		t.Errorf("ping while the Site is down = %d, want 500", rec.Code)
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusOK {
+		t.Errorf("retried ping = %d, want 200", rec.Code)
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusNotFound {
+		t.Errorf("ping after the result was reported = %d, want 404", rec.Code)
+	}
+}
+
+// RCC answers BatchJobEx only once the render script has finished, so the Completed ping always arrives while the submit is still waiting
+func TestRenderCompletedDuringSubmitIsAccepted(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	defer site.Close()
+
+	var closes, pingCode atomic.Int32
+
+	o := testOrbiter(t)
+	pngBody := pngB64(t, 8, 8)
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/CloseJob" {
+			closes.Add(1)
+			return
+		}
+
+		_, rest, _ := strings.Cut(call.body, "/ping/job1/")
+		token, _, _ := strings.Cut(rest, `"`)
+
+		pingCode.Store(int32(serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", "Completed\n"+pngBody).Code))
+		w.Write([]byte("ok"))
+	})
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("http://127.0.0.1:64990/ping/job1")`); rec.Code != http.StatusAccepted {
+		t.Errorf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if code := pingCode.Load(); code != http.StatusOK {
+		t.Errorf("Completed ping = %d, want 200", code)
+	}
+
+	if n := closes.Load(); n != 0 {
+		t.Errorf("a finished render was closed %d times", n)
+	}
+
+	if pool.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
+		t.Errorf("the finished render kept its slot")
+	}
+}
+
 func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	var (
 		mu sync.Mutex
@@ -452,6 +549,7 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 
 	// a bad callback is refused before the Site is told
 	addTestJob(pool, inst, "render", "job2")
+
 	token2, _ := o.issuePingToken(renderPingKey("job2"))
 
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2/"+token2, "", "Exploded"); rec.Code != http.StatusBadRequest {
@@ -527,100 +625,5 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 
 	if pool.getJob("render", "job1") == nil {
 		t.Errorf("the render job was not registered with the pool")
-	}
-}
-
-// RCC answers BatchJobEx only once the render script has finished, so the Completed ping always arrives while the submit is still waiting
-func TestRenderCompletedDuringSubmitIsAccepted(t *testing.T) {
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-
-	defer site.Close()
-
-	var (
-		closes atomic.Int32
-		pingCode atomic.Int32
-	)
-
-	o := testOrbiter(t)
-	pngBody := pngB64(t, 8, 8)
-	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		if call.action == "http://roblox.com/CloseJob" {
-			closes.Add(1)
-			return
-		}
-
-		_, rest, _ := strings.Cut(call.body, "/ping/job1/")
-		token, _, _ := strings.Cut(rest, `"`)
-
-		pingCode.Store(int32(serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", "Completed\n"+pngBody).Code))
-		w.Write([]byte("ok"))
-	})
-	o.pool = pool
-	o.cfg.SiteURL = site.URL
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("http://127.0.0.1:64990/ping/job1")`); rec.Code != http.StatusAccepted {
-		t.Errorf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
-	}
-
-	if code := pingCode.Load(); code != http.StatusOK {
-		t.Errorf("Completed ping = %d, want 200", code)
-	}
-
-	if n := closes.Load(); n != 0 {
-		t.Errorf("a finished render was closed %d times", n)
-	}
-
-	if pool.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
-		t.Errorf("the finished render kept its slot")
-	}
-}
-
-// render scripts upload their result up to 3 times, so a failed report to the Site must leave the token usable
-func TestRenderCompletedCanBeRetriedAfterTheSiteFails(t *testing.T) {
-	var siteCalls atomic.Int32
-
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if siteCalls.Add(1) == 1 {
-			http.Error(w, "restarting", http.StatusBadGateway)
-		}
-	}))
-
-	defer site.Close()
-
-	o := testOrbiter(t)
-	o.cfg.SiteURL = site.URL
-	token, _ := o.issuePingToken(renderPingKey("job1"))
-	body := "Completed\n" + pngB64(t, 8, 8)
-
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusInternalServerError {
-		t.Errorf("ping while the Site is down = %d, want 500", rec.Code)
-	}
-
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusOK {
-		t.Errorf("retried ping = %d, want 200", rec.Code)
-	}
-
-	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusNotFound {
-		t.Errorf("ping after the result was reported = %d, want 404", rec.Code)
-	}
-}
-
-func TestPlaceRender(t *testing.T) {
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1280, 720))); err != nil {
-		t.Fatal(err)
-	}
-	callback := func(b []byte) []byte {
-		return []byte("CompletedPlace\n" + base64.StdEncoding.EncodeToString(b))
-	}
-	got, err := buildRenderUpdate(callback(buf.Bytes()))
-	if err != nil || !bytes.Equal(got, encodeRenderUpdate("Completed", buf.Bytes(), nil)) {
-		t.Fatalf("place frame changed or failed: %v", err)
-	}
-	if _, err := buildRenderUpdate(callback(buf.Bytes()[:50])); !errors.Is(err, errBadCallback) {
-		t.Fatal("accepted truncated PNG")
-	}
-	if got, err := buildRenderUpdate([]byte("Error")); err != nil || string(got) != "Error\n" {
-		t.Fatalf("failed render: %q %v", got, err)
 	}
 }

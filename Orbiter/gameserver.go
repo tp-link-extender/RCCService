@@ -23,12 +23,12 @@ type (
 		relay *udpRelay
 		cmd *exec.Cmd // studio only
 		stopFn func() error
-		serveScriptFile string // studio only, the private temp file its -script argument loads
+		serveScriptFile, // studio only, the private temp file its -script argument loads
 		studioMapFile string // studio only, the private temp copy of its place file, empty when Studio downloads it
 
 		players playerCheck // RCC only
 
-		done chan struct{} // closed once the server has been stopped
+		done, // closed once the server has been stopped
 		gone chan struct{} // closed once its tracker has finished with it, so its ports are free
 		stopOnce sync.Once
 		mu sync.Mutex // guards the fields below
@@ -47,7 +47,7 @@ type (
 	// gameserverStart tracks the result of a claimed start until its server is registered or the start fails
 	gameserverStart struct {
 		done chan struct{}
-		server *gameserver // published before done is closed, nil on failure
+		server, // published before done is closed, nil on failure
 		previous *gameserver // the closed server still being torn down on this start's ports, if any
 		closing bool // guarded by gsMu, set when a close arrives before the server is registered
 		cmd *exec.Cmd // guarded by gsMu, the Studio process once it has started
@@ -89,17 +89,6 @@ func CheckServerUp(port int) bool {
 	conn.Close()
 
 	return false
-}
-
-// waitForFreePort waits up to timeout for a UDP port to be free, and reports whether it is
-func waitForFreePort(port int, timeout time.Duration) bool {
-	for deadline := time.Now().Add(timeout); CheckServerUp(port); time.Sleep(100 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			return false
-		}
-	}
-
-	return true
 }
 
 // info reads what the Site's list needs
@@ -160,7 +149,6 @@ func (s *gameserver) status() Status {
 // stop closes the server: its state moves to Closed, then the process or job, and the relay are shut down. Calling it again only waits for the first call to finish
 func (s *gameserver) stop() {
 	s.setStatus(Closed)
-
 	s.stopOnce.Do(func() {
 		if s.stopFn != nil {
 			if err := s.stopFn(); err != nil {
@@ -173,7 +161,6 @@ func (s *gameserver) stop() {
 		}
 
 		s.removeStudioFiles()
-
 		s.relay.close()
 		close(s.done)
 	})
@@ -209,4 +196,15 @@ func newGameserver(id int, engine string, relay *udpRelay) *gameserver {
 		state: Starting,
 		changed: make(chan struct{}),
 	}
+}
+
+// waitForFreePort waits up to timeout for a UDP port to be free, and reports whether it is
+func waitForFreePort(port int, timeout time.Duration) bool {
+	for deadline := time.Now().Add(timeout); CheckServerUp(port); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+
+	return true
 }

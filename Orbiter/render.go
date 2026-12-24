@@ -129,24 +129,28 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 	status := data[0]
 
 	switch status {
-	case "Rendering", "Error":
+	case "Error", "Rendering":
 		return encodeRenderUpdate(status, nil, nil), nil
 	case "CompletedPlace":
 		// RCC already rendered at the target resolution. Keep the whole camera frame.
 		if len(data) != 2 {
 			return nil, fmt.Errorf("%w: expected one place image", errBadCallback)
 		}
+
 		body, err := base64.StdEncoding.DecodeString(data[1])
 		if err != nil {
 			return nil, fmt.Errorf("%w: invalid place image encoding", errBadCallback)
 		}
+
 		cfg, err := png.DecodeConfig(bytes.NewReader(body))
 		if err != nil || cfg.Width != 1280 || cfg.Height != 720 {
 			return nil, fmt.Errorf("%w: expected a 1280x720 PNG", errBadCallback)
 		}
+
 		if _, err := png.Decode(bytes.NewReader(body)); err != nil {
 			return nil, fmt.Errorf("%w: incomplete place image", errBadCallback)
 		}
+
 		return encodeRenderUpdate("Completed", body, nil), nil
 	case "Completed":
 		if len(data) < 2 {

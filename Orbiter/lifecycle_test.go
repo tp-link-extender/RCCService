@@ -20,42 +20,6 @@ import (
 // fakeEngineEnv makes the test binary act as an RCCService or Studio process
 const fakeEngineEnv = "ORBITER_TEST_FAKE_ENGINE"
 
-func TestMain(m *testing.M) {
-	switch {
-	case os.Getenv(fakeEngineEnv) == "":
-		os.Exit(m.Run())
-	case slices.Contains(os.Args, "-Console"):
-		runFakeRCC()
-	default:
-		// a Studio which never listens, and closes by itself
-		time.Sleep(time.Duration(rand.IntN(300)) * time.Millisecond)
-	}
-}
-
-// runFakeRCC answers SOAP requests on the port after -Console, and sometimes crashes instead
-func runFakeRCC() {
-	port := os.Args[len(os.Args)-1]
-
-	if rand.IntN(6) == 0 {
-		os.Exit(1)
-	}
-
-	time.Sleep(time.Duration(rand.IntN(50)) * time.Millisecond)
-
-	http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
-
-		switch rand.IntN(20) {
-		case 0:
-			os.Exit(1)
-		case 1:
-			w.Write([]byte("<SOAP-ENV:Fault/>"))
-		default:
-			w.Write([]byte("ok"))
-		}
-	}))
-}
-
 // installFakeEngines sets up a working directory where RCC instances and Studio run this test binary, through a stand-in for wine
 func installFakeEngines(t *testing.T) {
 	t.Helper()
@@ -71,7 +35,12 @@ func installFakeEngines(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 
-	files := map[string]string{"bin/wine": "#!/bin/sh\nexec '" + self + "' \"$@\"\n", exePathHere: "", "Versions/version-version/" + exeName: "", "Versions/version-version/content/fonts.txt": ""}
+	files := map[string]string{
+		"bin/wine": "#!/bin/sh\nexec '" + self + "' \"$@\"\n",
+		exePathHere: "",
+		"Versions/version-version/" + exeName: "",
+		"Versions/version-version/content/fonts.txt": "",
+	}
 
 	for _, dll := range rccDLLs {
 		files[filepath.Join("RCCService", dll)] = "MZ"
@@ -98,12 +67,16 @@ func installFakeEngines(t *testing.T) {
 
 // however starts, closes, statuses, and crashes interleave, nothing may be left holding a port, a slot, a token, or a goroutine
 func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
+	const (
+		firstID = 24100
+		places = 6
+		rounds = 25
+	)
+
 	installFakeEngines(t)
 
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		studioMap := r.Header.Get("X-Mercury-Studio-Map")
-
-		switch {
+		switch studioMap := r.Header.Get("X-Mercury-Studio-Map"); {
 		case !strings.HasSuffix(r.URL.Path, "/serve"):
 			w.Write([]byte("<roblox></roblox>"))
 		case studioMap != "":
@@ -119,13 +92,6 @@ func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
 	o.cfg.SiteURL = site.URL
 	o.pool.basePort = 45000
 	before := runtime.NumGoroutine()
-
-	const (
-		firstID = 24100
-		places = 6
-		rounds = 25
-	)
-
 	private, loopback := o.privateMux(), o.loopbackMux()
 
 	var (
@@ -143,10 +109,9 @@ func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
 					switch rand.IntN(5) {
 					case 0, 1:
 						engine := []string{engineRCC, engineStudio}[rand.IntN(2)]
-
 						begun := time.Now()
-
 						rec := serve(private, "PUT", path+"?engine="+engine, testKey)
+
 						if elapsed := time.Since(begun); elapsed > 5*time.Second {
 							t.Errorf("a start hung for %s: %s", elapsed, rec.Body)
 						}
@@ -229,4 +194,39 @@ func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
 	waitFor(t, "goroutines to end", func() bool {
 		return runtime.NumGoroutine() <= before+5
 	})
+}
+
+// runFakeRCC answers SOAP requests on the port after -Console, and sometimes crashes instead
+func runFakeRCC() {
+	port := os.Args[len(os.Args)-1]
+
+	if rand.IntN(6) == 0 {
+		os.Exit(1)
+	}
+
+	time.Sleep(time.Duration(rand.IntN(50)) * time.Millisecond)
+	http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+
+		switch rand.IntN(20) {
+		case 0:
+			os.Exit(1)
+		case 1:
+			w.Write([]byte("<SOAP-ENV:Fault/>"))
+		default:
+			w.Write([]byte("ok"))
+		}
+	}))
+}
+
+func TestMain(m *testing.M) {
+	switch {
+	case os.Getenv(fakeEngineEnv) == "":
+		os.Exit(m.Run())
+	case slices.Contains(os.Args, "-Console"):
+		runFakeRCC()
+	default:
+		// a Studio which never listens, and closes by itself
+		time.Sleep(time.Duration(rand.IntN(300)) * time.Millisecond)
+	}
 }

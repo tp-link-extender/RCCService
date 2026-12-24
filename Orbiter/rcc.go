@@ -177,6 +177,20 @@ func (p *pool) getJob(kind, id string) *job {
 	return p.jobs[jobKey(kind, id)]
 }
 
+// idleShutdown closes an instance if it's a host instance with no active jobs left; the always-on render instance is never shut down this way
+func (p *pool) idleShutdown(instance *rccInstance) {
+	if instance == nil || instance.kind != "host" {
+		return
+	}
+
+	if !instance.retire() {
+		return
+	}
+
+	Log(c.InYellow(fmt.Sprintf("Host instance on port %d has no active jobs, closing it...", instance.port)))
+	instance.kill()
+}
+
 // instanceOf reads a job's instance under the pool lock
 func (p *pool) instanceOf(j *job) *rccInstance {
 	p.mu.Lock()
@@ -254,91 +268,6 @@ func (p *pool) removeJob(j *job) {
 	}
 }
 
-// freeRenderJob frees a render job's slot. Host jobs are closed with CloseJob
-func (p *pool) freeRenderJob(j *job) {
-	if j == nil || j.kind != "render" {
-		return
-	}
-
-	if instance := p.instanceOf(j); instance != nil {
-		instance.mu.Lock()
-
-		// only this job's own slot, as a newer job may have taken its id
-		if instance.jobs[j.id] == j {
-			delete(instance.jobs, j.id)
-		}
-		instance.mu.Unlock()
-	}
-
-	p.removeJob(j)
-}
-
-// freeRenderSlot frees a render job's slot once its render has finished
-func (p *pool) freeRenderSlot(id string) {
-	p.mu.Lock()
-	j := p.jobs[jobKey("render", id)]
-	if j != nil {
-		j.renderFinished = true
-	}
-	p.mu.Unlock()
-
-	p.freeRenderJob(j)
-}
-
-// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
-func (p *pool) sleep(d time.Duration) bool {
-	timer := time.NewTimer(d)
-
-	defer timer.Stop()
-
-	select {
-	case <-p.stop:
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-// stopped reports whether the pool has begun shutting down
-func (p *pool) stopped() bool {
-	select {
-	case <-p.stop:
-		return true
-	default:
-		return false
-	}
-}
-
-// idleShutdown closes an instance if it's a host instance with no active jobs left; the always-on render instance is never shut down this way
-func (p *pool) idleShutdown(instance *rccInstance) {
-	if instance == nil || instance.kind != "host" {
-		return
-	}
-
-	if !instance.retire() {
-		return
-	}
-
-	Log(c.InYellow(fmt.Sprintf("Host instance on port %d has no active jobs, closing it...", instance.port)))
-	instance.kill()
-}
-
-// shutdown stops every RCC instance in the pool and prevents new ones from spawning
-func (p *pool) shutdown() {
-	p.shutdownOnce.Do(func() {
-		p.mu.Lock()
-		close(p.stop)
-
-		instances := slices.Clone(p.instances)
-
-		p.mu.Unlock()
-
-		for _, instance := range instances {
-			instance.kill()
-		}
-	})
-}
-
 // CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
 func (p *pool) CloseJob(kind, id string) {
 	j := p.getJob(kind, id)
@@ -361,6 +290,37 @@ func (p *pool) CloseJob(kind, id string) {
 		p.removeJob(j)
 		p.idleShutdown(instance)
 	})
+}
+
+// freeRenderJob frees a render job's slot. Host jobs are closed with CloseJob
+func (p *pool) freeRenderJob(j *job) {
+	if j == nil || j.kind != "render" {
+		return
+	}
+
+	if instance := p.instanceOf(j); instance != nil {
+		instance.mu.Lock()
+
+		// only this job's own slot, as a newer job may have taken its id
+		if instance.jobs[j.id] == j {
+			delete(instance.jobs, j.id)
+		}
+		instance.mu.Unlock()
+	}
+
+	p.removeJob(j)
+}
+
+// freeRenderSlot frees a render job's slot once its render has finished
+func (p *pool) freeRenderSlot(id string) {
+	p.mu.Lock()
+
+	j := p.jobs[jobKey("render", id)]
+	if j != nil {
+		j.renderFinished = true
+	}
+	p.mu.Unlock()
+	p.freeRenderJob(j)
 }
 
 // renewLoop keeps a hosting job's lease renewed while the pool holds it
@@ -402,6 +362,46 @@ func (p *pool) renewLoop(j *job) {
 				continue
 			}
 		}
+	}
+}
+
+// shutdown stops every RCC instance in the pool and prevents new ones from spawning
+func (p *pool) shutdown() {
+	p.shutdownOnce.Do(func() {
+		p.mu.Lock()
+		close(p.stop)
+
+		instances := slices.Clone(p.instances)
+
+		p.mu.Unlock()
+
+		for _, instance := range instances {
+			instance.kill()
+		}
+	})
+}
+
+// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
+func (p *pool) sleep(d time.Duration) bool {
+	timer := time.NewTimer(d)
+
+	defer timer.Stop()
+
+	select {
+	case <-p.stop:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// stopped reports whether the pool has begun shutting down
+func (p *pool) stopped() bool {
+	select {
+	case <-p.stop:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -583,7 +583,9 @@ func (p *pool) waitForRCC(i *rccInstance, j *job) error {
 // Submit adds a job to the pool, sends the SOAP request to an instance (spawning a new instance if they're all full), and starts lease renewal for host jobs
 func (p *pool) Submit(id, kind, soap string) error {
 	p.mu.Lock()
+
 	key := jobKey(kind, id)
+
 	if _, exists := p.jobs[key]; exists {
 		p.mu.Unlock()
 		return errors.New("job " + id + " already exists")
@@ -620,8 +622,8 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 		return err
 	}
-
 	instance, ok := p.pickInstance(j)
+
 	if !ok {
 		Log(c.InBlue(fmt.Sprintf("All %s RCCService instances are full, spawning a new one...", kind)))
 
@@ -661,8 +663,8 @@ func (p *pool) Submit(id, kind, soap string) error {
 	// BatchJobEx delivers the terminal callback before the SOAP reply, so a finished render has succeeded even if RCC then faults or its reply is lost
 	p.mu.Lock()
 
-	finished := j.renderFinished
 	active := p.jobs[key] == j
+	finished := j.renderFinished
 
 	p.mu.Unlock()
 

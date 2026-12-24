@@ -11,8 +11,17 @@ func TestRemoveLeftovers(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 
-	keep := []string{version + "/" + exeName, version + "/content/fonts.txt", version + "/content/studio-logo.png"}
-	remove := []string{"Versions/.setup-archive-123", version + ".tmp-456/content/fonts.txt", version + "/content/studio-serve-1.lua", version + "/content/studio-map-2.rbxl"}
+	keep := []string{
+		version + "/" + exeName,
+		version + "/content/fonts.txt",
+		version + "/content/studio-logo.png",
+	}
+	remove := []string{
+		"Versions/.setup-archive-123",
+		version + ".tmp-456/content/fonts.txt",
+		version + "/content/studio-serve-1.lua",
+		version + "/content/studio-map-2.rbxl",
+	}
 
 	for _, path := range append(keep, remove...) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

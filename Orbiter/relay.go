@@ -234,6 +234,7 @@ func (r *udpRelay) run() {
 			if !errors.Is(err, net.ErrClosed) {
 				Log(c.InRed(fmt.Sprintf("[relay:%d] read error: %v", r.port, err)))
 			}
+
 			break
 		}
 
@@ -293,6 +294,7 @@ func (r *udpRelay) run() {
 			if err != nil {
 				mu.Unlock()
 				r.logSession(c.InRed(fmt.Sprintf("[relay:%d] failed to dial gameserver %s: %v", r.port, gsAddr.String(), err)))
+
 				continue
 			}
 

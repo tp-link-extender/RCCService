@@ -27,6 +27,7 @@ func (o *orbiter) abandonStart(id int) {
 		close(start.done)
 		delete(o.starting, id)
 	}
+
 	delete(o.pending, id)
 }
 
@@ -94,37 +95,6 @@ func (o *orbiter) gameserverByID(id int) (*gameserver, <-chan struct{}) {
 	defer o.gsMu.Unlock()
 
 	return o.servers[id], o.added
-}
-
-// requestClose returns the registered server to stop. A place that's still starting has none, so its start is marked instead, and stops its server as soon as there is one
-func (o *orbiter) requestClose(id int) *gameserver {
-	o.gsMu.Lock()
-
-	defer o.gsMu.Unlock()
-
-	if start := o.starting[id]; start != nil {
-		start.closing = true
-		return nil
-	}
-
-	return o.servers[id]
-}
-
-// closeRoute closes a gameserver. Closing one that isn't running also succeeds
-func (o *orbiter) closeRoute(w http.ResponseWriter, r *http.Request) {
-	id, ok := gameserverID(w, r)
-	if !ok {
-		return
-	}
-
-	Log(fmt.Sprintf("[close] %d request received", id))
-
-	if server := o.requestClose(id); server != nil {
-		server.stop()
-		Log(fmt.Sprintf("[close] %d closed", id))
-	}
-
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // hostJobSOAP is the OpenJobEx request for a hosted place: the reporting epilogue first, then the host script. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
@@ -200,6 +170,15 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	return server, nil
 }
 
+// newServer starts a gameserver on an engine
+func (o *orbiter) newServer(engine string, id int) (*gameserver, error) {
+	if engine == engineRCC {
+		return o.newRCCServer(id)
+	}
+
+	return o.newStudioServer(id)
+}
+
 // registerServer makes a started server visible and returns the statuses that arrived before it. It reports false, and registers nothing, when the place was closed while it was starting
 func (o *orbiter) registerServer(id int, s *gameserver) (deferred [][]string, ok bool) {
 	o.gsMu.Lock()
@@ -215,9 +194,11 @@ func (o *orbiter) registerServer(id int, s *gameserver) (deferred [][]string, ok
 
 	if start != nil {
 		start.server = s
+
 		close(start.done)
 		delete(o.starting, id)
 	}
+
 	close(o.added)
 
 	o.added = make(chan struct{})
@@ -237,6 +218,38 @@ func (o *orbiter) removeServer(id int, s *gameserver) {
 	if o.servers[id] == s {
 		delete(o.servers, id)
 	}
+}
+
+// requestClose returns the registered server to stop. A place that's still starting has none, so its start is marked instead, and stops its server as soon as there is one
+func (o *orbiter) requestClose(id int) *gameserver {
+	o.gsMu.Lock()
+
+	defer o.gsMu.Unlock()
+
+	if start := o.starting[id]; start != nil {
+		start.closing = true
+
+		return nil
+	}
+
+	return o.servers[id]
+}
+
+// closeRoute closes a gameserver. Closing one that isn't running also succeeds
+func (o *orbiter) closeRoute(w http.ResponseWriter, r *http.Request) {
+	id, ok := gameserverID(w, r)
+	if !ok {
+		return
+	}
+
+	Log(fmt.Sprintf("[close] %d request received", id))
+
+	if server := o.requestClose(id); server != nil {
+		server.stop()
+		Log(fmt.Sprintf("[close] %d closed", id))
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // reserveStart claims the start of a place. It reports false when the place is already running or starting, and an error when it can't be started yet. The port check and the claim share one lock, so 2 places on the same port can't both be claimed
@@ -294,6 +307,15 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 	return true, nil
 }
 
+// streamServer returns either a registered gameserver or its in-progress start
+func (o *orbiter) streamServer(id int) (*gameserver, *gameserverStart) {
+	o.gsMu.Lock()
+
+	defer o.gsMu.Unlock()
+
+	return o.servers[id], o.starting[id]
+}
+
 // streamRoute is the public status stream: an SSE event per state change until the server is running
 func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 	// don't check the IP, this route is public
@@ -323,7 +345,6 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 
 	enc := json.NewEncoder(w)
-
 	sendStatus := func(status Status) {
 		w.Write([]byte("data: "))
 		enc.Encode(status)
@@ -349,7 +370,6 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		status, changed := server.watch()
-
 		if start == nil || status != Starting {
 			sendStatus(status)
 		}
@@ -363,6 +383,26 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+// waitForPrevious waits for the closed server that a claimed start replaces, which holds its ports until it has been torn down
+func (o *orbiter) waitForPrevious(id int) error {
+	o.gsMu.Lock()
+
+	previous := o.starting[id].previous
+
+	o.gsMu.Unlock()
+
+	if previous == nil {
+		return nil
+	}
+
+	select {
+	case <-previous.gone:
+		return nil
+	case <-time.After(closeTimeout):
+		return fmt.Errorf("gameserver %d is still closing", previous.id)
 	}
 }
 
@@ -418,35 +458,6 @@ func (o *orbiter) hostPingRoute(w http.ResponseWriter, r *http.Request) {
 
 	o.applyStatus(server, data)
 	w.WriteHeader(http.StatusOK)
-}
-
-// waitForPrevious waits for the closed server that a claimed start replaces, which holds its ports until it has been torn down
-func (o *orbiter) waitForPrevious(id int) error {
-	o.gsMu.Lock()
-
-	previous := o.starting[id].previous
-
-	o.gsMu.Unlock()
-
-	if previous == nil {
-		return nil
-	}
-
-	select {
-	case <-previous.gone:
-		return nil
-	case <-time.After(closeTimeout):
-		return fmt.Errorf("gameserver %d is still closing", previous.id)
-	}
-}
-
-// newServer starts a gameserver on an engine
-func (o *orbiter) newServer(engine string, id int) (*gameserver, error) {
-	if engine == engineRCC {
-		return o.newRCCServer(id)
-	}
-
-	return o.newStudioServer(id)
 }
 
 // refuseClosedStart answers a start whose place was closed before it finished
@@ -521,7 +532,6 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 		server.stop()
 		o.track(server, id)
 		o.abandonStart(id)
-
 		refuseClosedStart(w, id)
 
 		return
@@ -535,12 +545,4 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 
 	Log(fmt.Sprintf("[start] %d started", id))
 	w.WriteHeader(http.StatusAccepted)
-}
-
-// streamServer returns either a registered gameserver or its in-progress start
-func (o *orbiter) streamServer(id int) (*gameserver, *gameserverStart) {
-	o.gsMu.Lock()
-	defer o.gsMu.Unlock()
-
-	return o.servers[id], o.starting[id]
 }

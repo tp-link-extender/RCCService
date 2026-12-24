@@ -12,7 +12,10 @@ var (
 	setupLeftovers = []string{"Versions/.setup-archive-*", "Versions/version-*.tmp-*"}
 
 	// studioLeftovers match the files made for Studio gameservers. They hold a server ticket and a copy of a place, which may be private
-	studioLeftovers = []string{"Versions/version-*/content/studio-serve-*.lua", "Versions/version-*/content/studio-map-*.rbxl"}
+	studioLeftovers = []string{
+		"Versions/version-*/content/studio-serve-*.lua",
+		"Versions/version-*/content/studio-map-*.rbxl",
+	}
 )
 
 // removeLeftovers removes the temporary files of an Orbiter that was killed before it could. Nothing may be using files of the kind it's given

@@ -20,6 +20,11 @@ var (
 	hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
 
+// checkPlayersURL is where an RCC host script asks which of its players to remove, with the run's ping token
+func checkPlayersURL(id int, token string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/checkplayers/%d/%s", loopbackPort, id, token)
+}
+
 // hostpingURL is where RCC scripts send a hosted place's statuses, with the run's ping token
 func hostpingURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/hostping/%d/%s", loopbackPort, id, token)
@@ -94,6 +99,36 @@ func luaQuote(s string) string {
 	return b.String()
 }
 
+func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, error) {
+	var headers []string
+
+	if studioMap != "" {
+		headers = []string{"X-Mercury-Studio-Map", studioMap}
+	}
+
+	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d/serve", id), nil, headers...)
+	if err != nil {
+		return nil, fmt.Errorf("fetch serve script: %w", err)
+	}
+
+	defer res.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxScriptBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read serve script: %w", err)
+	}
+
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch serve script: status %d: %s", res.StatusCode, string(body))
+	}
+
+	if len(body) > maxScriptBytes {
+		return nil, fmt.Errorf("serve script exceeds %d MiB", maxScriptBytes>>20)
+	}
+
+	return body, nil
+}
+
 // fetchServeScript gets a place's serve loadscript from the Site, which only gives it out with the key
 func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
 	return o.fetchServeScriptForMap(id, "")
@@ -102,11 +137,6 @@ func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
 // validateJoinURL is where an RCC host script asks the Orbiter to check a joining player's ticket, with the run's ping token
 func validateJoinURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/validatejoin/%d/%s", loopbackPort, id, token)
-}
-
-// checkPlayersURL is where an RCC host script asks which of its players to remove, with the run's ping token
-func checkPlayersURL(id int, token string) string {
-	return fmt.Sprintf("http://127.0.0.1:%d/checkplayers/%d/%s", loopbackPort, id, token)
 }
 
 // hostScriptFor fills the host script's placeholders from the config and a serve loadscript
@@ -121,9 +151,11 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	// RCC's own hosting script loads places via the asset route, not the rbxclient /game/{id} route that Studio-based hosting uses
 	mapLocation := fmt.Sprintf("https://%s/asset/?id=%d", baseURL, id)
 
-	// matches the serverpresence URL directly instead of assuming how the loadscript spells out its Visit:SetPing call
-	var presenceLine string
-	serverTicket := ""
+	var (
+		// matches the serverpresence URL directly instead of assuming how the loadscript spells out its Visit:SetPing call
+		presenceLine string
+		serverTicket string
+	)
 
 	if presenceURL := rePresenceURL.FindString(serve); presenceURL != "" {
 		presenceLine = fmt.Sprintf("pcall(function() Visit:SetPing(%s, 30) end)", luaQuote(presenceURL))
@@ -161,34 +193,4 @@ func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
 	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
 
 	return script, nil
-}
-
-func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, error) {
-	var headers []string
-
-	if studioMap != "" {
-		headers = []string{"X-Mercury-Studio-Map", studioMap}
-	}
-
-	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d/serve", id), nil, headers...)
-	if err != nil {
-		return nil, fmt.Errorf("fetch serve script: %w", err)
-	}
-
-	defer res.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxScriptBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read serve script: %w", err)
-	}
-
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch serve script: status %d: %s", res.StatusCode, string(body))
-	}
-
-	if len(body) > maxScriptBytes {
-		return nil, fmt.Errorf("serve script exceeds %d MiB", maxScriptBytes>>20)
-	}
-
-	return body, nil
 }

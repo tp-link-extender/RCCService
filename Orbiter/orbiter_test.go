@@ -151,6 +151,28 @@ func TestStopIsOnceAndNeverReopens(t *testing.T) {
 	}
 }
 
+func TestStopWaitsForAStopInProgress(t *testing.T) {
+	s := newGameserver(9, engineRCC, &udpRelay{})
+	stopping := make(chan struct{})
+	s.stopFn = func() error {
+		close(stopping)
+		time.Sleep(50 * time.Millisecond)
+
+		return nil
+	}
+
+	go s.stop()
+
+	<-stopping
+	s.stop()
+
+	select {
+	case <-s.done:
+	default:
+		t.Error("a second stop returned before the server had stopped")
+	}
+}
+
 func TestWatchWakesOnChange(t *testing.T) {
 	s := newGameserver(10, engineStudio, &udpRelay{})
 	_, changed := s.watch()
@@ -167,6 +189,33 @@ func TestWatchWakesOnChange(t *testing.T) {
 	}
 }
 
+// captureStdout returns what f prints
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := os.Stdout
+	os.Stdout = w
+
+	defer func() {
+		os.Stdout = old
+	}()
+
+	f()
+	w.Close()
+
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(out)
+}
+
 // serve sends a request through a handler and returns the recorder
 func serve(h http.Handler, method, path, bearer string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(""))
@@ -180,6 +229,23 @@ func serve(h http.Handler, method, path, bearer string) *httptest.ResponseRecord
 	h.ServeHTTP(rec, req)
 
 	return rec
+}
+
+// startSite stands in for the Site's serve route, holding each reply until release is closed
+func startSite(t *testing.T, release <-chan struct{}) (site *httptest.Server, requested <-chan struct{}) {
+	t.Helper()
+
+	reached := make(chan struct{}, 1)
+	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached <- struct{}{}
+
+		<-release
+		w.Write([]byte(serveLoadscript))
+	}))
+
+	t.Cleanup(site.Close)
+
+	return site, reached
 }
 
 func testOrbiter(t *testing.T) *orbiter {
@@ -258,6 +324,80 @@ func TestApplyStatusDrivesState(t *testing.T) {
 func TestCloseUnknownGameserverIsNoContent(t *testing.T) {
 	if rec := serve(testOrbiter(t).privateMux(), "DELETE", "/gameserver/42", testKey); rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE unknown = %d, want 204", rec.Code)
+	}
+}
+
+func TestCloseWhileStartingStopsTheServer(t *testing.T) {
+	var (
+		mu sync.Mutex
+		actions []string
+	)
+
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		mu.Lock()
+
+		actions = append(actions, strings.TrimPrefix(call.action, "http://roblox.com/"))
+
+		mu.Unlock()
+		w.Write([]byte("ok"))
+	})
+	inst.kind = "host"
+	release := make(chan struct{})
+	site, requested := startSite(t, release)
+	o := testOrbiter(t)
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+	started := make(chan *httptest.ResponseRecorder, 1)
+
+	go func() {
+		started <- serve(o.privateMux(), "PUT", "/gameserver/24001?engine=rcc", testKey)
+	}()
+
+	<-requested
+
+	if rec := serve(o.privateMux(), "DELETE", "/gameserver/24001", testKey); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE during a start = %d, want 204", rec.Code)
+	}
+
+	// the close must not be undone by a second start joining the one being closed
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/24001?engine=rcc", testKey); rec.Code != http.StatusConflict {
+		t.Errorf("PUT while closing = %d, want 409", rec.Code)
+	}
+
+	close(release)
+
+	if rec := <-started; rec.Code != http.StatusConflict {
+		t.Errorf("PUT closed during its start = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if server, start := o.streamServer(24001); server != nil || start != nil {
+		t.Errorf("a server closed during its start is still tracked")
+	}
+
+	mu.Lock()
+
+	defer mu.Unlock()
+
+	if got := strings.Join(actions, ","); got != "OpenJobEx,CloseJob" {
+		t.Errorf("RCC calls = %s, want the job opened then closed", got)
+	}
+}
+
+func TestConcurrentPortCollidingStartsClaimOnce(t *testing.T) {
+	for range 200 {
+		o := testOrbiter(t)
+		results := make(chan bool, 2)
+
+		for _, id := range []int{9, 25009} {
+			go func() {
+				claimed, _ := o.reserveStart(id)
+				results <- claimed
+			}()
+		}
+
+		if first, second := <-results, <-results; first == second {
+			t.Fatalf("colliding starts claimed = %v and %v, want exactly one", first, second)
+		}
 	}
 }
 
@@ -464,6 +604,24 @@ func TestListeningSplitStaysSeparate(t *testing.T) {
 	}
 }
 
+func TestLogsKeepRequestTextOnOneLine(t *testing.T) {
+	if out := captureStdout(t, func() {
+		o := testOrbiter(t)
+
+		serve(o.privateMux(), "GET", "/render/x%0A2026-01-01%20forged", "wrong")
+		serve(o.privateMux(), "DELETE", "/gameserver/x%0A2026-01-01%20forged", "wrong")
+		o.applyStatus(newGameserver(1, engineRCC, &udpRelay{}), []string{"PlayerAdded", "5\r2026-01-01 forged"})
+	}); strings.Contains(out, "\n2026-01-01 forged") || strings.Contains(out, "\r") {
+		t.Errorf("request text forged a log line:\n%q", out)
+	}
+}
+
+func TestLoopbackDoesNotServeStudioScripts(t *testing.T) {
+	if rec := serve(testOrbiter(t).loopbackMux(), "GET", "/serve/8?t=wrong", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("serve route returned %d, want 404", rec.Code)
+	}
+}
+
 func TestPingsNeedTheJobsCurrentToken(t *testing.T) {
 	o := testOrbiter(t)
 
@@ -534,6 +692,7 @@ func TestRemoveServerKeepsANewerServer(t *testing.T) {
 
 func TestReserveStartClaimsOnce(t *testing.T) {
 	o := testOrbiter(t)
+
 	if claimed, _ := o.reserveStart(5); !claimed {
 		t.Fatalf("first reserveStart(5) = false, want the claim")
 	}
@@ -566,6 +725,87 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 
 	if claimed, _ := o.reserveStart(7); !claimed {
 		t.Errorf("reserveStart refused a place whose last server has closed")
+	}
+}
+
+func TestShutdownDuringAStudioStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix sleep child process")
+	}
+
+	t.Run("before it launches", func(t *testing.T) {
+		o := testOrbiter(t)
+		cmd := exec.Command("sleep", "30")
+
+		o.reserveStart(4)
+		o.shutdown()
+
+		if err := o.launchStudio(4, cmd); !errors.Is(err, errClosedWhileStarting) || cmd.Process != nil {
+			t.Errorf("launchStudio after shutdown = %v, want errClosedWhileStarting and no process", err)
+		}
+	})
+	t.Run("before it registers", func(t *testing.T) {
+		o := testOrbiter(t)
+		cmd := exec.Command("sleep", "30")
+
+		o.reserveStart(4)
+
+		if err := o.launchStudio(4, cmd); err != nil {
+			t.Fatal(err)
+		}
+
+		o.shutdown()
+
+		start := time.Now()
+
+		cmd.Wait()
+
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Errorf("shutdown left Studio running for %s", elapsed)
+		}
+	})
+}
+
+func TestShutdownRefusesStarts(t *testing.T) {
+	o := testOrbiter(t)
+
+	o.shutdown()
+
+	if claimed, err := o.reserveStart(4); claimed || err == nil {
+		t.Errorf("reserveStart after shutdown = %v, %v, want a refusal", claimed, err)
+	}
+}
+
+func TestShutdownStopsStudio(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix sleep child process")
+	}
+
+	cmd := exec.Command("sleep", "30")
+
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start sleep: %v", err)
+	}
+
+	o := testOrbiter(t)
+	s := newGameserver(3, engineStudio, &udpRelay{})
+	s.cmd = cmd
+
+	o.registerServer(3, s)
+	o.shutdown()
+
+	exited := make(chan struct{})
+
+	go func() {
+		cmd.Wait()
+		close(exited)
+	}()
+
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		cmd.Process.Kill()
+		t.Error("shutdown left Studio running")
 	}
 }
 
@@ -613,6 +853,129 @@ func TestStartRunningGameserverIsAccepted(t *testing.T) {
 
 	if o.servers[7] != running {
 		t.Errorf("a start on a running place replaced its server")
+	}
+}
+
+// a closing server holds its relay port and job id until RCC has answered the close
+func TestStartWaitsForTheClosingServer(t *testing.T) {
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if strings.HasSuffix(call.action, "CloseJob") {
+			time.Sleep(300 * time.Millisecond)
+		}
+
+		w.Write([]byte("ok"))
+	})
+	inst.kind = "host"
+	inst.jobs["other"] = &job{
+		id: "other",
+		kind: "host",
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(serveLoadscript))
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/24002?engine=rcc", testKey); rec.Code != http.StatusAccepted {
+		t.Fatalf("first start = %d; %s", rec.Code, rec.Body)
+	}
+
+	server, _ := o.gameserverByID(24002)
+
+	go server.stop()
+
+	waitFor(t, "the close", func() bool {
+		return server.status() == Closed
+	})
+
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/24002?engine=rcc", testKey); rec.Code != http.StatusAccepted {
+		t.Errorf("start during teardown = %d; %s", rec.Code, rec.Body)
+	}
+
+	serve(o.privateMux(), "DELETE", "/gameserver/24002", testKey)
+}
+
+func TestStatusIsHeldForANewStartOverAClosedServer(t *testing.T) {
+	o := testOrbiter(t)
+	old := newGameserver(8, engineRCC, &udpRelay{})
+
+	o.registerServer(8, old)
+	old.setStatus(Closed)
+	o.reserveStart(8)
+
+	if s := o.deferOrGet(8, []string{"Ready"}); s != nil || len(o.pending[8]) != 1 {
+		t.Errorf("the new start's Ready status went to the closed server")
+	}
+}
+
+func TestStreamOfClaimedStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		finish func(*orbiter, int)
+		want string
+	}{
+		{
+			name: "registered",
+			finish: func(o *orbiter, id int) {
+				s := newGameserver(id, engineRCC, &udpRelay{})
+
+				o.registerServer(id, s)
+				s.setStatus(Running)
+			},
+			want: "data: 2\n\n",
+		},
+		{
+			name: "failed",
+			finish: func(o *orbiter, id int) {
+				o.abandonStart(id)
+			},
+			want: "data: 0\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := testOrbiter(t)
+
+			o.reserveStart(13)
+
+			srv := httptest.NewServer(o.publicMux())
+
+			defer srv.Close()
+
+			client := srv.Client()
+			client.Timeout = 3 * time.Second
+
+			res, err := client.Get(srv.URL + "/13")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer res.Body.Close()
+
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("GET /13 = %d, want 200", res.StatusCode)
+			}
+
+			body := bufio.NewReader(res.Body)
+
+			if line, err := body.ReadString('\n'); err != nil || line != "data: 1\n" {
+				t.Fatalf("first status = %q, %v, want Starting", line, err)
+			}
+
+			if _, err := body.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+
+			tc.finish(o, 13)
+
+			remaining, err := io.ReadAll(body)
+			if err != nil || string(remaining) != tc.want {
+				t.Errorf("remaining statuses = %q, %v, want %q", remaining, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -702,175 +1065,6 @@ func TestUnauthorizedBodyIsJSON(t *testing.T) {
 	}
 }
 
-func TestLoopbackDoesNotServeStudioScripts(t *testing.T) {
-	if rec := serve(testOrbiter(t).loopbackMux(), "GET", "/serve/8?t=wrong", ""); rec.Code != http.StatusNotFound {
-		t.Fatalf("serve route returned %d, want 404", rec.Code)
-	}
-}
-
-func TestStreamOfClaimedStart(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		finish func(*orbiter, int)
-		want string
-	}{
-		{
-			name: "registered",
-			finish: func(o *orbiter, id int) {
-				s := newGameserver(id, engineRCC, &udpRelay{})
-				o.registerServer(id, s)
-				s.setStatus(Running)
-			},
-			want: "data: 2\n\n",
-		},
-		{
-			name: "failed",
-			finish: func(o *orbiter, id int) {
-				o.abandonStart(id)
-			},
-			want: "data: 0\n\n",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			o := testOrbiter(t)
-			o.reserveStart(13)
-
-			srv := httptest.NewServer(o.publicMux())
-			defer srv.Close()
-			client := srv.Client()
-			client.Timeout = 3 * time.Second
-			res, err := client.Get(srv.URL + "/13")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer res.Body.Close()
-
-			if res.StatusCode != http.StatusOK {
-				t.Fatalf("GET /13 = %d, want 200", res.StatusCode)
-			}
-
-			body := bufio.NewReader(res.Body)
-			if line, err := body.ReadString('\n'); err != nil || line != "data: 1\n" {
-				t.Fatalf("first status = %q, %v, want Starting", line, err)
-			}
-			if _, err := body.ReadString('\n'); err != nil {
-				t.Fatal(err)
-			}
-
-			tc.finish(o, 13)
-			remaining, err := io.ReadAll(body)
-			if err != nil || string(remaining) != tc.want {
-				t.Errorf("remaining statuses = %q, %v, want %q", remaining, err, tc.want)
-			}
-		})
-	}
-}
-
-// startSite stands in for the Site's serve route, holding each reply until release is closed
-func startSite(t *testing.T, release <-chan struct{}) (site *httptest.Server, requested <-chan struct{}) {
-	t.Helper()
-
-	reached := make(chan struct{}, 1)
-
-	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reached <- struct{}{}
-
-		<-release
-		w.Write([]byte(serveLoadscript))
-	}))
-
-	t.Cleanup(site.Close)
-
-	return site, reached
-}
-
-func TestCloseWhileStartingStopsTheServer(t *testing.T) {
-	var (
-		mu sync.Mutex
-		actions []string
-	)
-
-	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		mu.Lock()
-
-		actions = append(actions, strings.TrimPrefix(call.action, "http://roblox.com/"))
-
-		mu.Unlock()
-		w.Write([]byte("ok"))
-	})
-	inst.kind = "host"
-	release := make(chan struct{})
-	site, requested := startSite(t, release)
-	o := testOrbiter(t)
-	o.pool = pool
-	o.cfg.SiteURL = site.URL
-	started := make(chan *httptest.ResponseRecorder, 1)
-
-	go func() {
-		started <- serve(o.privateMux(), "PUT", "/gameserver/24001?engine=rcc", testKey)
-	}()
-
-	<-requested
-
-	if rec := serve(o.privateMux(), "DELETE", "/gameserver/24001", testKey); rec.Code != http.StatusNoContent {
-		t.Fatalf("DELETE during a start = %d, want 204", rec.Code)
-	}
-
-	// the close must not be undone by a second start joining the one being closed
-	if rec := serve(o.privateMux(), "PUT", "/gameserver/24001?engine=rcc", testKey); rec.Code != http.StatusConflict {
-		t.Errorf("PUT while closing = %d, want 409", rec.Code)
-	}
-
-	close(release)
-
-	if rec := <-started; rec.Code != http.StatusConflict {
-		t.Errorf("PUT closed during its start = %d, want 409; body: %s", rec.Code, rec.Body.String())
-	}
-
-	if server, start := o.streamServer(24001); server != nil || start != nil {
-		t.Errorf("a server closed during its start is still tracked")
-	}
-
-	mu.Lock()
-
-	defer mu.Unlock()
-
-	if got := strings.Join(actions, ","); got != "OpenJobEx,CloseJob" {
-		t.Errorf("RCC calls = %s, want the job opened then closed", got)
-	}
-}
-
-func TestConcurrentPortCollidingStartsClaimOnce(t *testing.T) {
-	for range 200 {
-		o := testOrbiter(t)
-		results := make(chan bool, 2)
-
-		for _, id := range []int{9, 25009} {
-			go func() {
-				claimed, _ := o.reserveStart(id)
-				results <- claimed
-			}()
-		}
-
-		if first, second := <-results, <-results; first == second {
-			t.Fatalf("colliding starts claimed = %v and %v, want exactly one", first, second)
-		}
-	}
-}
-
-func TestStatusIsHeldForANewStartOverAClosedServer(t *testing.T) {
-	o := testOrbiter(t)
-	old := newGameserver(8, engineRCC, &udpRelay{})
-
-	o.registerServer(8, old)
-	old.setStatus(Closed)
-	o.reserveStart(8)
-
-	if s := o.deferOrGet(8, []string{"Ready"}); s != nil || len(o.pending[8]) != 1 {
-		t.Errorf("the new start's Ready status went to the closed server")
-	}
-}
-
 // RCC sends its statuses synchronously, so its job can't close until the Unoccupied ping has been answered
 func TestUnoccupiedPingIsAnsweredBeforeTheJobCloses(t *testing.T) {
 	o := testOrbiter(t)
@@ -901,186 +1095,4 @@ func TestUnoccupiedPingIsAnsweredBeforeTheJobCloses(t *testing.T) {
 	}
 
 	<-s.done
-}
-
-func TestLogsKeepRequestTextOnOneLine(t *testing.T) {
-	out := captureStdout(t, func() {
-		o := testOrbiter(t)
-
-		serve(o.privateMux(), "GET", "/render/x%0A2026-01-01%20forged", "wrong")
-		serve(o.privateMux(), "DELETE", "/gameserver/x%0A2026-01-01%20forged", "wrong")
-		o.applyStatus(newGameserver(1, engineRCC, &udpRelay{}), []string{"PlayerAdded", "5\r2026-01-01 forged"})
-	})
-
-	if strings.Contains(out, "\n2026-01-01 forged") || strings.Contains(out, "\r") {
-		t.Errorf("request text forged a log line:\n%q", out)
-	}
-}
-
-func TestShutdownStopsStudio(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a Unix sleep child process")
-	}
-
-	cmd := exec.Command("sleep", "30")
-
-	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot start sleep: %v", err)
-	}
-
-	o := testOrbiter(t)
-	s := newGameserver(3, engineStudio, &udpRelay{})
-	s.cmd = cmd
-
-	o.registerServer(3, s)
-	o.shutdown()
-
-	exited := make(chan struct{})
-
-	go func() {
-		cmd.Wait()
-		close(exited)
-	}()
-
-	select {
-	case <-exited:
-	case <-time.After(3 * time.Second):
-		cmd.Process.Kill()
-		t.Error("shutdown left Studio running")
-	}
-}
-
-// captureStdout returns what f prints
-func captureStdout(t *testing.T, f func()) string {
-	t.Helper()
-
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	old := os.Stdout
-	os.Stdout = w
-
-	defer func() {
-		os.Stdout = old
-	}()
-
-	f()
-	w.Close()
-
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return string(out)
-}
-
-// a closing server holds its relay port and job id until RCC has answered the close
-func TestStartWaitsForTheClosingServer(t *testing.T) {
-	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		if strings.HasSuffix(call.action, "CloseJob") {
-			time.Sleep(300 * time.Millisecond)
-		}
-
-		w.Write([]byte("ok"))
-	})
-	inst.kind = "host"
-	inst.jobs["other"] = &job{
-		id: "other",
-		kind: "host",
-	}
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(serveLoadscript))
-	}))
-	defer site.Close()
-
-	o := testOrbiter(t)
-	o.pool = pool
-	o.cfg.SiteURL = site.URL
-
-	if rec := serve(o.privateMux(), "PUT", "/gameserver/24002?engine=rcc", testKey); rec.Code != http.StatusAccepted {
-		t.Fatalf("first start = %d; %s", rec.Code, rec.Body)
-	}
-
-	server, _ := o.gameserverByID(24002)
-	go server.stop()
-	waitFor(t, "the close", func() bool {
-		return server.status() == Closed
-	})
-
-	if rec := serve(o.privateMux(), "PUT", "/gameserver/24002?engine=rcc", testKey); rec.Code != http.StatusAccepted {
-		t.Errorf("start during teardown = %d; %s", rec.Code, rec.Body)
-	}
-	serve(o.privateMux(), "DELETE", "/gameserver/24002", testKey)
-}
-
-func TestStopWaitsForAStopInProgress(t *testing.T) {
-	s := newGameserver(9, engineRCC, &udpRelay{})
-	stopping := make(chan struct{})
-	s.stopFn = func() error {
-		close(stopping)
-		time.Sleep(50 * time.Millisecond)
-
-		return nil
-	}
-
-	go s.stop()
-
-	<-stopping
-	s.stop()
-
-	select {
-	case <-s.done:
-	default:
-		t.Error("a second stop returned before the server had stopped")
-	}
-}
-
-func TestShutdownRefusesStarts(t *testing.T) {
-	o := testOrbiter(t)
-	o.shutdown()
-
-	if claimed, err := o.reserveStart(4); claimed || err == nil {
-		t.Errorf("reserveStart after shutdown = %v, %v, want a refusal", claimed, err)
-	}
-}
-
-func TestShutdownDuringAStudioStart(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a Unix sleep child process")
-	}
-
-	t.Run("before it launches", func(t *testing.T) {
-		o := testOrbiter(t)
-		cmd := exec.Command("sleep", "30")
-
-		o.reserveStart(4)
-		o.shutdown()
-
-		if err := o.launchStudio(4, cmd); !errors.Is(err, errClosedWhileStarting) || cmd.Process != nil {
-			t.Errorf("launchStudio after shutdown = %v, want errClosedWhileStarting and no process", err)
-		}
-	})
-	t.Run("before it registers", func(t *testing.T) {
-		o := testOrbiter(t)
-		cmd := exec.Command("sleep", "30")
-
-		o.reserveStart(4)
-
-		if err := o.launchStudio(4, cmd); err != nil {
-			t.Fatal(err)
-		}
-
-		o.shutdown()
-
-		start := time.Now()
-
-		cmd.Wait()
-
-		if elapsed := time.Since(start); elapsed > 3*time.Second {
-			t.Errorf("shutdown left Studio running for %s", elapsed)
-		}
-	})
 }

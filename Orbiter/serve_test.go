@@ -70,21 +70,33 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	}
 }
 
+func TestHostScriptConfiguresConsoleBeforeLoadingPlace(t *testing.T) {
+	script := hostScriptFor(config{
+		Domain: "fallback.dev",
+	}, serveLoadscript, 42, "tok")
+	base := strings.Index(script, `local url = "https://mercs.dev"`)
+	configure := strings.Index(script, `game:GetService("ContentProvider"):SetBaseUrl(url)`)
+
+	if load := strings.Index(script, `game:Load(`); base < 0 || configure <= base || load <= configure {
+		t.Fatal("RCC must set the console permission base URL from the Site before loading the place")
+	}
+}
+
+func TestHostScriptEscapesPlaceTicket(t *testing.T) {
+	const serve string = `i:SetPing("https://mercs.dev/game/serverpresence?ticket=a%2Bb%26c%3D",30)`
+
+	if script := hostScriptFor(config{
+		Domain: "mercs.dev",
+	}, serve, 42, "tok"); !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42&serverTicket=a%2Bb%26c%3D")`) {
+		t.Error("map request did not preserve the encoded ticket")
+	}
+}
+
 func TestHostScriptFallsBackToDomain(t *testing.T) {
 	if script := hostScriptFor(config{
 		Domain: "fallback.dev",
 	}, "no url here", 42, "tok"); !strings.Contains(script, `"https://fallback.dev/asset/?id=42"`) {
 		t.Errorf("without a serve base, the domain is used")
-	}
-}
-
-func TestHostScriptConfiguresConsoleBeforeLoadingPlace(t *testing.T) {
-	script := hostScriptFor(config{Domain: "fallback.dev"}, serveLoadscript, 42, "tok")
-	base := strings.Index(script, `local url = "https://mercs.dev"`)
-	configure := strings.Index(script, `game:GetService("ContentProvider"):SetBaseUrl(url)`)
-	load := strings.Index(script, `game:Load(`)
-	if base < 0 || configure <= base || load <= configure {
-		t.Fatal("RCC must set the console permission base URL from the Site before loading the place")
 	}
 }
 
@@ -147,14 +159,39 @@ func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
 	}
 }
 
+func TestHostScriptReadsTheBaseFromAnyQuoting(t *testing.T) {
+	const presence string = `Visit:SetPing("https://site.example/game/serverpresence?ticket=abc123",30)`
+
+	for name, line := range map[string]string{
+		"minified": `end end game:Shutdown()end local l,m='https://'.."mercs.dev","https://mercs.dev/game/42"`,
+		"minified across lines": "'NetworkServer','https://'..\n\"mercs.dev\",\"https://mercs.dev/game/42\"",
+		"single quotes": `local url='https://'..'mercs.dev'`,
+		"source": `local url = "https://" .. "mercs.dev" -- can't use the BaseUrl module`,
+		"with a port": `local l,m='https://'.."mercs.dev:8443",""`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := "https://mercs.dev/asset/?id=42&"
+
+			if name == "with a port" {
+				want = "https://mercs.dev:8443/asset/?id=42&"
+			}
+
+			if script := hostScriptFor(config{
+				Domain: "fallback.dev",
+			}, line+" "+presence, 42, "tok"); !strings.Contains(script, want) || strings.Contains(script, "fallback.dev") {
+				t.Errorf("the base URL was not read from %q", line)
+			}
+		})
+	}
+}
+
 func TestHostScriptRejectsUnsafeBaseURLFromServe(t *testing.T) {
-	injected := `local url = "https://" .. "evil.example.com; os.execute('x')"
+	const injected string = `local url = "https://" .. "evil.example.com; os.execute('x')"
 Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
 
 	script := hostScriptFor(config{
 		Domain: "mercs.dev",
 	}, injected, 42, "tok")
-
 	if strings.Contains(script, "evil.example.com") || strings.Contains(script, "os.execute") {
 		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
 	}
@@ -208,41 +245,5 @@ func TestLuaQuoteEscapesForLua51(t *testing.T) {
 		if strings.Contains(got, `\u`) || strings.Contains(got, `\x`) {
 			t.Errorf("luaQuote(%q) used a Go-only escape: %s", tc.in, got)
 		}
-	}
-}
-
-func TestHostScriptEscapesPlaceTicket(t *testing.T) {
-	serve := `i:SetPing("https://mercs.dev/game/serverpresence?ticket=a%2Bb%26c%3D",30)`
-	script := hostScriptFor(config{Domain: "mercs.dev"}, serve, 42, "tok")
-	if !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42&serverTicket=a%2Bb%26c%3D")`) {
-		t.Error("map request did not preserve the encoded ticket")
-	}
-}
-
-func TestHostScriptReadsTheBaseFromAnyQuoting(t *testing.T) {
-	const presence string = `Visit:SetPing("https://site.example/game/serverpresence?ticket=abc123",30)`
-
-	for name, line := range map[string]string{
-		"source": `local url = "https://" .. "mercs.dev" -- can't use the BaseUrl module`,
-		"minified": `end end game:Shutdown()end local l,m='https://'.."mercs.dev","https://mercs.dev/game/42"`,
-		"minified across lines": "'NetworkServer','https://'..\n\"mercs.dev\",\"https://mercs.dev/game/42\"",
-		"single quotes": `local url='https://'..'mercs.dev'`,
-		"with a port": `local l,m='https://'.."mercs.dev:8443",""`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			want := "https://mercs.dev/asset/?id=42&"
-
-			if name == "with a port" {
-				want = "https://mercs.dev:8443/asset/?id=42&"
-			}
-
-			script := hostScriptFor(config{
-				Domain: "fallback.dev",
-			}, line+" "+presence, 42, "tok")
-
-			if !strings.Contains(script, want) || strings.Contains(script, "fallback.dev") {
-				t.Errorf("the base URL was not read from %q", line)
-			}
-		})
 	}
 }

@@ -333,6 +333,26 @@ func testArchivePath() string {
 	return "/2013/" + platform + "/1.2.3"
 }
 
+// serveSetup serves a manifest at /manifest.json, and an archive (if there is one) at /2013/<platform>/<version>
+func serveSetup(t *testing.T, manifest, archive []byte) *httptest.Server {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/manifest.json":
+			w.Write(manifest)
+		case archive != nil && r.URL.Path == testArchivePath():
+			w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
 // testYears puts one 2013 entry under this platform's key, as the setup manifest does
 func testYears(entry setupYear) map[string]map[string]setupYear {
 	platform, err := setupPlatformKey()
@@ -372,27 +392,6 @@ func useTestSetupKey(t *testing.T) *ecdsa.PrivateKey {
 	})
 
 	return key
-}
-
-func TestLoadFromSetupRejectsOversizedDownload(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	key := useTestSetupKey(t)
-	manifest := signedManifestFor(t, key, "1.2.3", []byte("archive"))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/manifest.json" {
-			w.Write(manifest)
-			return
-		}
-
-		w.Header().Set("Content-Length", strconv.FormatInt(maxSetupDownloadBytes+1, 10))
-	}))
-
-	defer srv.Close()
-
-	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Errorf("oversized setup download error = %v, want an exceeds error", err)
-	}
 }
 
 func TestLoadFromSetupDownloadsOnce(t *testing.T) {
@@ -525,6 +524,27 @@ func TestLoadFromSetupRejectsInvalidSignature(t *testing.T) {
 	}
 }
 
+func TestLoadFromSetupRejectsOversizedDownload(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	key := useTestSetupKey(t)
+	manifest := signedManifestFor(t, key, "1.2.3", []byte("archive"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/manifest.json" {
+			w.Write(manifest)
+			return
+		}
+
+		w.Header().Set("Content-Length", strconv.FormatInt(maxSetupDownloadBytes+1, 10))
+	}))
+
+	defer srv.Close()
+
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Errorf("oversized setup download error = %v, want an exceeds error", err)
+	}
+}
+
 func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 	t.Run("hash mismatch", func(t *testing.T) {
 		t.Chdir(t.TempDir())
@@ -608,28 +628,7 @@ func TestLoadFromSetupRequiresThisPlatformsEntry(t *testing.T) {
 // setupServer serves a signed manifest for an archive, like the setup domain
 func setupServer(t *testing.T, archive []byte) *httptest.Server {
 	t.Helper()
-
 	return serveSetup(t, signedManifestFor(t, useTestSetupKey(t), "1.2.3", archive), archive)
-}
-
-// serveSetup serves a manifest at /manifest.json, and an archive (if there is one) at /2013/<platform>/<version>
-func serveSetup(t *testing.T, manifest, archive []byte) *httptest.Server {
-	t.Helper()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/manifest.json":
-			w.Write(manifest)
-		case archive != nil && r.URL.Path == testArchivePath():
-			w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-
-	t.Cleanup(srv.Close)
-
-	return srv
 }
 
 func TestLoadFromSetupExtractsAndMarks(t *testing.T) {

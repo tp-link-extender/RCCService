@@ -94,7 +94,6 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 
 	// The listening Studio has read the script. Remove its server ticket from disk.
 	s.removeStudioFiles()
-
 	Log(c.InGreen(fmt.Sprintf("[track] %d network - (port %05d) is up and running", id, port)))
 
 	if s.status() != Running {
