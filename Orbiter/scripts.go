@@ -46,12 +46,13 @@ ScriptContext.ScriptsDisabled = true
 
 local url = "https://_BASE_URL"
 
+-- LogService uses this URL to check console permissions on the Site.
+game:GetService("ContentProvider"):SetBaseUrl(url)
 pcall(function() game:SetPlaceID(_PLACE_ID, false) end)
 pcall(function() game:GetService("ChangeHistoryService"):SetEnabled(false) end)
 
 pcall(function() Players:SetAbuseReportUrl(url .. "/AbuseReport/InGameChatHandler.ashx") end)
 pcall(function() ScriptInformationProvider = game:GetService("ScriptInformationProvider"); ScriptInformationProvider:SetAssetUrl(url .. "/asset/") end)
-pcall(function() ContentProvider:SetBaseUrl(url) end)
 pcall(function() game:GetService("BadgeService"):SetPlaceId(_PLACE_ID) end)
 pcall(function() game:GetService("BadgeService"):SetIsBadgeLegalUrl("") end)
 pcall(function() InsertService:SetBaseSetsUrl(url .. "/Game/Tools/InsertAsset.ashx?nsets=10&type=base") end)

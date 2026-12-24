@@ -78,6 +78,16 @@ func TestHostScriptFallsBackToDomain(t *testing.T) {
 	}
 }
 
+func TestHostScriptConfiguresConsoleBeforeLoadingPlace(t *testing.T) {
+	script := hostScriptFor(config{Domain: "fallback.dev"}, serveLoadscript, 42, "tok")
+	base := strings.Index(script, `local url = "https://mercs.dev"`)
+	configure := strings.Index(script, `game:GetService("ContentProvider"):SetBaseUrl(url)`)
+	load := strings.Index(script, `game:Load(`)
+	if base < 0 || configure <= base || load <= configure {
+		t.Fatal("RCC must set the console permission base URL from the Site before loading the place")
+	}
+}
+
 func TestHostScriptFillsEveryPlaceholder(t *testing.T) {
 	script := hostScriptFor(config{
 		Domain: "mercs.dev",
