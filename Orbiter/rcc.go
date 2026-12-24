@@ -955,8 +955,25 @@ func (p *pool) Submit(id, kind, soap string) error {
 		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 
-	// on a fault the job doesn't count as active, so fail undoes the submit
 	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
+
+	// BatchJobEx delivers the terminal callback before the SOAP reply, so a finished render has succeeded even if RCC then faults or its reply is lost
+	p.mu.Lock()
+
+	finished := j.renderFinished
+	active := p.jobs[key] == j
+
+	p.mu.Unlock()
+
+	if finished {
+		if err != nil {
+			Log(c.InYellow(fmt.Sprintf("Render %s finished, but its RCCService request failed: %s", id, err.Error())))
+		}
+
+		return nil
+	}
+
+	// on a fault the job doesn't count as active, so fail undoes the submit
 	if err != nil {
 		err = fail(err)
 
@@ -968,15 +985,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 		return err
 	}
 
-	// BatchJobEx can deliver its terminal callback before the SOAP reply.
-	// Only an explicit close or a lost job needs orphan cleanup.
-	p.mu.Lock()
-	finished := j.renderFinished
-	active := p.jobs[key] == j
-	p.mu.Unlock()
-	if finished {
-		return nil
-	}
+	// an explicit close or a lost job leaves an orphan to clean up
 	if !active {
 		p.closeJobOn(instance, id)
 		return fail(errors.New("job " + id + " was closed before it started"))

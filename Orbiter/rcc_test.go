@@ -1265,3 +1265,15 @@ func TestSubmitStopsWaitingForADeadInstance(t *testing.T) {
 		t.Error("the submit still waits for an instance which has died")
 	}
 }
+
+func TestSubmitFinishedRenderSurvivesALostReply(t *testing.T) {
+	var p *pool
+	p, _ = testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		p.freeRenderSlot("job1")
+		w.Write([]byte("<SOAP-ENV:Fault/>"))
+	})
+
+	if err := p.Submit("job1", "render", "<soap/>"); err != nil {
+		t.Errorf("a finished render was reported as failed: %v", err)
+	}
+}
