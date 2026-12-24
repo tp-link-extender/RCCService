@@ -20,7 +20,7 @@ const testKey = "0123456789abcdef-long"
 
 func TestHostJobSOAPDoesNotRescanScript(t *testing.T) {
 	o := &orbiter{
-		pool: &pool{
+		pool: {
 			expiration: "300",
 		},
 	}

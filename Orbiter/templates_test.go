@@ -30,12 +30,12 @@ func TestTemplatePlaceholders(t *testing.T) {
 		template string
 		want []string
 	}{
-		"close.xml": {closeTemplate, []string{"_TASK_ID"}},
-		"host.xml": {hostTemplate, []string{"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"}},
-		"hostEpilogue": {hostEpilogue, []string{"_PING_URL"}},
+		"close.xml": {closeTemplate, {"_TASK_ID"}},
+		"host.xml": {hostTemplate, {"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"}},
+		"hostEpilogue": {hostEpilogue, {"_PING_URL"}},
 		"rccHostScript": {
 			rccHostScript,
-			[]string{
+			{
 				"_BASE_URL",
 				"_CHECK_PLAYERS_URL",
 				"_HOSTPING_URL",
@@ -47,8 +47,8 @@ func TestTemplatePlaceholders(t *testing.T) {
 				"_VALIDATE_JOIN_URL",
 			},
 		},
-		"render.xml": {renderTemplate, []string{"_RENDER_SCRIPT", "_TASK_ID"}},
-		"renew.xml": {renewTemplate, []string{"_RENEW_SECONDS", "_TASK_ID"}},
+		"render.xml": {renderTemplate, {"_RENDER_SCRIPT", "_TASK_ID"}},
+		"renew.xml": {renewTemplate, {"_RENEW_SECONDS", "_TASK_ID"}},
 	}
 
 	for name, tc := range cases {

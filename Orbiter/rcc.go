@@ -127,7 +127,7 @@ func newPool(cfg config, reserved ...int) *pool {
 		renewSeconds: cfg.HostExpiration,
 		renew: cfg.HostExpiration > 0,
 		spawnMode: cfg.RCCSpawn,
-		client: &http.Client{
+		client: {
 			Timeout: rccStartTimeout,
 		},
 		jobs: make(map[string]*job),

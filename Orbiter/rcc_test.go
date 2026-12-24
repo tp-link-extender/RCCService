@@ -329,8 +329,8 @@ func TestSpawnRefusesAMissingExecutable(t *testing.T) {
 	}
 
 	p := &pool{
-		jobs: map[string]*job{},
-		reserved: map[int]struct{}{},
+		jobs: {},
+		reserved: {},
 	}
 
 	if inst, err := p.spawn("render", nil); inst != nil || err == nil || !strings.Contains(err.Error(), "not found") {
@@ -397,8 +397,8 @@ func TestIdleShutdownNeverKillsAnInstanceWithAJob(t *testing.T) {
 		inst := testInstance(64989, "host", true, 0)
 		p := &pool{
 			maxJobs: 3,
-			jobs: map[string]*job{},
-			instances: []*rccInstance{inst},
+			jobs: {},
+			instances: {inst},
 		}
 		picked := make(chan bool, 1)
 
@@ -455,7 +455,7 @@ func TestPickInstance(t *testing.T) {
 	host := testInstance(4, "host", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		instances: []*rccInstance{busy, free, dead, host},
+		instances: {busy, free, dead, host},
 	}
 
 	if got, ok := p.pickInstance(&job{
@@ -481,7 +481,7 @@ func TestPickInstance(t *testing.T) {
 
 	full := &pool{
 		maxJobs: 1,
-		instances: []*rccInstance{testInstance(5, "render", true, 1), testInstance(6, "render", true, 1)},
+		instances: {testInstance(5, "render", true, 1), testInstance(6, "render", true, 1)},
 	}
 
 	if _, ok := full.pickInstance(&job{
@@ -501,7 +501,7 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 	inst := testInstance(1, "render", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		instances: []*rccInstance{inst},
+		instances: {inst},
 	}
 
 	var (
@@ -531,8 +531,8 @@ func TestPoolJobBookkeeping(t *testing.T) {
 	newPool := func() (*pool, *rccInstance, *job, *job) {
 		inst := testInstance(64989, "render", true, 0)
 		p := &pool{
-			jobs: map[string]*job{},
-			instances: []*rccInstance{inst},
+			jobs: {},
+			instances: {inst},
 			reserved: map[int]struct{}{inst.port: {}},
 		}
 		render := addTestJob(p, inst, "render", "render-job")
@@ -615,8 +615,8 @@ func TestPoolJobIDsDoNotCollideAcrossKinds(t *testing.T) {
 	hostInst := testInstance(64990, "host", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		jobs: map[string]*job{},
-		instances: []*rccInstance{renderInst, hostInst},
+		jobs: {},
+		instances: {renderInst, hostInst},
 		reserved: map[int]struct{}{64989: {}, 64990: {}},
 	}
 	render := addTestJob(p, renderInst, "render", "42")
@@ -661,8 +661,8 @@ func TestPoolShutdownKillsChildInstances(t *testing.T) {
 	inst := testInstance(64989, "render", true, 0)
 	inst.child = cmd
 	p := &pool{
-		jobs: map[string]*job{},
-		instances: []*rccInstance{inst},
+		jobs: {},
+		instances: {inst},
 		reserved: map[int]struct{}{64989: {}},
 		stop: make(chan struct{}),
 	}
@@ -685,9 +685,9 @@ func TestSubmitStopsWaitingForADeadInstance(t *testing.T) {
 	inst := testInstance(1, "host", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		client: &http.Client{},
-		jobs: map[string]*job{},
-		instances: []*rccInstance{inst},
+		client: {},
+		jobs: {},
+		instances: {inst},
 	}
 	result := make(chan error, 1)
 
@@ -725,7 +725,7 @@ func TestAllocPortSkipsReservedAndInUse(t *testing.T) {
 	base := ln.Addr().(*net.TCPAddr).Port
 	p := &pool{
 		basePort: base,
-		reserved: map[int]struct{}{},
+		reserved: {},
 	}
 
 	// base is held by ln, so allocation must move past it and remember where it landed
@@ -808,11 +808,11 @@ func testPoolWithRCC(t *testing.T, respond func(w http.ResponseWriter, call soap
 	p := &pool{
 		maxJobs: 3,
 		expiration: "300",
-		client: &http.Client{
+		client: {
 			Timeout: 5 * time.Second,
 		},
-		jobs: map[string]*job{},
-		instances: []*rccInstance{inst},
+		jobs: {},
+		instances: {inst},
 		reserved: map[int]struct{}{inst.port: {}},
 	}
 
