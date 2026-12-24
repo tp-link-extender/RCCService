@@ -188,9 +188,9 @@ func (o *orbiter) postRenderUpdate(id string, payload []byte) error {
 	return nil
 }
 
-// readPingBody reads a callback body, gunzipping it when it's gzipped
-func readPingBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	readBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPingBytes))
+// readCallbackBody reads a body RCC sent of at most limit bytes, gunzipping it when it's gzipped, as RCC does to bigger ones
+func readCallbackBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	readBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, errTooLarge
@@ -210,12 +210,12 @@ func readPingBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	}
 
 	// limited after unzipping too, so a small gzip bomb can't expand without bound
-	readBody, err = io.ReadAll(io.LimitReader(reader, maxPingBytes+1))
+	readBody, err = io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: read gzipped body: %w", errBadCallback, err)
 	}
 
-	if len(readBody) > maxPingBytes {
+	if int64(len(readBody)) > limit {
 		return nil, errTooLarge
 	}
 
@@ -229,7 +229,7 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	raw, err := readPingBody(w, r)
+	raw, err := readCallbackBody(w, r, maxPingBytes)
 	if errors.Is(err, errTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return

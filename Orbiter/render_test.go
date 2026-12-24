@@ -140,7 +140,7 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 
 	plain := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/ping/x", strings.NewReader(text))
-	got, err := readPingBody(plain, req)
+	got, err := readCallbackBody(plain, req, maxPingBytes)
 
 	if err != nil || string(got) != text {
 		t.Fatalf("plain = (%q, %v)", got, err)
@@ -154,7 +154,7 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 	zw.Close()
 
 	req = httptest.NewRequest(http.MethodPost, "/ping/x", &zipped)
-	got, err = readPingBody(httptest.NewRecorder(), req)
+	got, err = readCallbackBody(httptest.NewRecorder(), req, maxPingBytes)
 
 	if err != nil || string(got) != text {
 		t.Fatalf("gzipped = (%q, %v)", got, err)
@@ -164,7 +164,7 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 func TestReadPingBodyRejectsCorruptGzip(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader([]byte{0x1f, 0x8b, 'x'}))
 
-	if _, err := readPingBody(httptest.NewRecorder(), req); !errors.Is(err, errBadCallback) {
+	if _, err := readCallbackBody(httptest.NewRecorder(), req, maxPingBytes); !errors.Is(err, errBadCallback) {
 		t.Errorf("corrupt gzipped ping error = %v, want a bad callback error", err)
 	}
 }
@@ -184,7 +184,7 @@ func TestReadPingBodyStopsGzipBombs(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/ping/x", &zipped)
 
-	if _, err := readPingBody(httptest.NewRecorder(), req); !errors.Is(err, errTooLarge) {
+	if _, err := readCallbackBody(httptest.NewRecorder(), req, maxPingBytes); !errors.Is(err, errTooLarge) {
 		t.Fatalf("err = %v, want errTooLarge", err)
 	}
 }
