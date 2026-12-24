@@ -378,6 +378,20 @@ func testInstance(port int, kind string, alive bool, jobs int) *rccInstance {
 	return inst
 }
 
+// addTestJob puts a running job in a pool and on one of its instances
+func addTestJob(p *pool, inst *rccInstance, kind, id string) *job {
+	j := &job{
+		id: id,
+		kind: kind,
+		instance: inst,
+		stopRenew: make(chan struct{}),
+	}
+	p.jobs[jobKey(kind, id)] = j
+	inst.jobs[id] = j
+
+	return j
+}
+
 func TestIdleShutdownOnlyClosesEmptyHostInstances(t *testing.T) {
 	p := &pool{}
 
@@ -490,27 +504,13 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 func TestPoolJobBookkeeping(t *testing.T) {
 	newPool := func() (*pool, *rccInstance, *job, *job) {
 		inst := testInstance(64989, "render", true, 0)
-		host := &job{
-			id: "host-job",
-			kind: "host",
-			instance: inst,
-			stopRenew: make(chan struct{}),
-		}
 		p := &pool{
 			jobs: map[string]*job{},
 			instances: []*rccInstance{inst},
 			reserved: map[int]struct{}{inst.port: {}},
 		}
-		render := &job{
-			id: "render-job",
-			kind: "render",
-			instance: inst,
-			stopRenew: make(chan struct{}),
-		}
-		p.jobs[jobKey(render.kind, render.id)] = render
-		p.jobs[jobKey(host.kind, host.id)] = host
-		inst.jobs[render.id] = render
-		inst.jobs[host.id] = host
+		render := addTestJob(p, inst, "render", "render-job")
+		host := addTestJob(p, inst, "host", "host-job")
 
 		return p, inst, render, host
 	}
@@ -587,28 +587,14 @@ func TestPoolJobBookkeeping(t *testing.T) {
 func TestPoolJobIDsDoNotCollideAcrossKinds(t *testing.T) {
 	renderInst := testInstance(64989, "render", true, 0)
 	hostInst := testInstance(64990, "host", true, 0)
-	host := &job{
-		id: "42",
-		kind: "host",
-		instance: hostInst,
-		stopRenew: make(chan struct{}),
-	}
 	p := &pool{
 		maxJobs: 3,
 		jobs: map[string]*job{},
 		instances: []*rccInstance{renderInst, hostInst},
 		reserved: map[int]struct{}{64989: {}, 64990: {}},
 	}
-	render := &job{
-		id: "42",
-		kind: "render",
-		instance: renderInst,
-		stopRenew: make(chan struct{}),
-	}
-	p.jobs[jobKey("render", "42")] = render
-	p.jobs[jobKey("host", "42")] = host
-	renderInst.jobs["42"] = render
-	hostInst.jobs["42"] = host
+	render := addTestJob(p, renderInst, "render", "42")
+	host := addTestJob(p, hostInst, "host", "42")
 
 	if p.getJob("render", "42") != render {
 		t.Errorf("getJob did not find the render job")
@@ -785,15 +771,7 @@ func TestCloseJobFaultStillFreesSlot(t *testing.T) {
 		w.Write([]byte("<SOAP-ENV:Fault/>"))
 	})
 	inst.kind = "host"
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	p.jobs[jobKey(j.kind, j.id)] = j
-	inst.jobs[j.id] = j
-
+	addTestJob(p, inst, "host", "h1")
 	p.CloseJob("host", "h1")
 
 	if p.getJob("host", "h1") != nil {
@@ -820,15 +798,7 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 		w.Write([]byte("ok"))
 	})
 	inst.kind = "host"
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	p.jobs[jobKey(j.kind, j.id)] = j
-	inst.jobs[j.id] = j
-
+	addTestJob(p, inst, "host", "h1")
 	p.CloseJob("host", "missing")
 	mu.Lock()
 	if len(calls) != 0 {
@@ -975,13 +945,7 @@ func TestRenewLoopRenewsUntilStopped(t *testing.T) {
 	})
 	inst.kind = "host"
 	p.renewSeconds = 1
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	inst.jobs[j.id] = j
+	j := addTestJob(p, inst, "host", "h1")
 
 	go p.renewLoop(j)
 
@@ -1007,13 +971,7 @@ func TestRenewLoopStopsOnFault(t *testing.T) {
 	})
 	inst.kind = "host"
 	p.renewSeconds = 1
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	inst.jobs[j.id] = j
+	j := addTestJob(p, inst, "host", "h1")
 
 	defer j.stopRenewing()
 	go p.renewLoop(j)

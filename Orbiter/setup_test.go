@@ -463,16 +463,7 @@ func TestLoadFromSetupRejectsBadVersionReplies(t *testing.T) {
 			Hash: strings.Repeat("a", 64),
 		}),
 	})
-	escaping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/manifest.json" {
-			http.NotFound(w, r)
-			return
-		}
-
-		w.Write(manifest)
-	}))
-
-	defer escaping.Close()
+	escaping := serveSetup(t, manifest, nil)
 
 	if _, err := LoadFromSetup(escaping.URL); err == nil || !strings.Contains(err.Error(), "invalid client version") {
 		t.Errorf("LoadFromSetup accepted an escaping version name: %v", err)
@@ -543,18 +534,7 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 		manifest := signedManifestFor(t, key, "1.2.3", archive)
 		tampered := append([]byte(nil), archive...)
 		tampered[len(tampered)/2] ^= 0xff
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/manifest.json":
-				w.Write(manifest)
-			case testArchivePath():
-				w.Write(tampered)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-
-		defer srv.Close()
+		srv := serveSetup(t, manifest, tampered)
 
 		if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "hash") {
 			t.Errorf("LoadFromSetup accepted a hash mismatch: %v", err)
@@ -573,18 +553,7 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 			Algorithm: "sha3-256",
 			Years: testYears(entry),
 		})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/manifest.json":
-				w.Write(manifest)
-			case testArchivePath():
-				w.Write(archive)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-
-		defer srv.Close()
+		srv := serveSetup(t, manifest, archive)
 
 		if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "size") {
 			t.Errorf("LoadFromSetup accepted a size mismatch: %v", err)
@@ -603,16 +572,7 @@ func TestLoadFromSetupRejectsWrongAlgorithm(t *testing.T) {
 		Algorithm: "sha256",
 		Years: testYears(setupYearForArchive("1.2.3", archive)),
 	})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/manifest.json" {
-			http.NotFound(w, r)
-			return
-		}
-
-		w.Write(manifest)
-	}))
-
-	defer srv.Close()
+	srv := serveSetup(t, manifest, nil)
 
 	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "algorithm") {
 		t.Errorf("LoadFromSetup accepted the wrong algorithm: %v", err)
@@ -636,16 +596,7 @@ func TestLoadFromSetupRequiresThisPlatformsEntry(t *testing.T) {
 			},
 		},
 	})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/manifest.json" {
-			http.NotFound(w, r)
-			return
-		}
-
-		w.Write(manifest)
-	}))
-
-	defer srv.Close()
+	srv := serveSetup(t, manifest, nil)
 
 	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "has no 2013 entry") {
 		t.Errorf("LoadFromSetup accepted a manifest without this platform's entry: %v", err)
@@ -654,17 +605,22 @@ func TestLoadFromSetupRequiresThisPlatformsEntry(t *testing.T) {
 	assertNoSetupLeftovers(t)
 }
 
-// setupServer serves a signed manifest at /manifest.json and an archive at /2013/<version>, like the setup domain
+// setupServer serves a signed manifest for an archive, like the setup domain
 func setupServer(t *testing.T, archive []byte) *httptest.Server {
 	t.Helper()
 
-	key := useTestSetupKey(t)
-	manifest := signedManifestFor(t, key, "1.2.3", archive)
+	return serveSetup(t, signedManifestFor(t, useTestSetupKey(t), "1.2.3", archive), archive)
+}
+
+// serveSetup serves a manifest at /manifest.json, and an archive (if there is one) at /2013/<platform>/<version>
+func serveSetup(t *testing.T, manifest, archive []byte) *httptest.Server {
+	t.Helper()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/manifest.json":
+		switch {
+		case r.URL.Path == "/manifest.json":
 			w.Write(manifest)
-		case testArchivePath():
+		case archive != nil && r.URL.Path == testArchivePath():
 			w.Write(archive)
 		default:
 			http.NotFound(w, r)

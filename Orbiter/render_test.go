@@ -422,14 +422,7 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	o := testOrbiter(t)
 	o.pool = pool
 	o.cfg.SiteURL = site.URL
-	j := &job{
-		id: "job1",
-		kind: "render",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	pool.jobs[jobKey(j.kind, j.id)] = j
-	inst.jobs[j.id] = j
+	j := addTestJob(pool, inst, "render", "job1")
 	token1, _ := o.issuePingToken(renderPingKey("job1"))
 
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token1, "", "Rendering"); rec.Code != http.StatusOK {
@@ -458,14 +451,7 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	}
 
 	// a bad callback is refused before the Site is told
-	j2 := &job{
-		id: "job2",
-		kind: "render",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	pool.jobs[jobKey(j2.kind, j2.id)] = j2
-	inst.jobs[j2.id] = j2
+	addTestJob(pool, inst, "render", "job2")
 	token2, _ := o.issuePingToken(renderPingKey("job2"))
 
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2/"+token2, "", "Exploded"); rec.Code != http.StatusBadRequest {
