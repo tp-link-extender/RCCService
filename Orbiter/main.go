@@ -104,7 +104,15 @@ func main() {
 
 	Fatal(err, "Failed to bind the Site listener on "+cfg.PrivateAddr+".")
 	Log(c.InPurple("Starting RCCService..."))
-	Fatal(o.pool.start(), "RCCService took too long to start.")
+
+	err = o.pool.start()
+
+	// a signal during startup kills the instance being waited for; its handler exits once everything has stopped
+	if o.pool.stopped() {
+		select {}
+	}
+
+	Fatal(err, "RCCService took too long to start.")
 
 	go servePublic(o, cfg)
 	go func() {
