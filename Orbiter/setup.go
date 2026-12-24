@@ -415,6 +415,8 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 		return fmt.Errorf("create versions directory: %w", err)
 	}
 
+	removeLeftovers(setupLeftovers)
+
 	archiveFile, err := os.CreateTemp(versionsDir, ".setup-archive-*")
 	if err != nil {
 		return fmt.Errorf("create temporary archive file: %w", err)

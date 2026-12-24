@@ -103,6 +103,9 @@ func main() {
 	private, err := net.Listen("tcp", cfg.PrivateAddr)
 
 	Fatal(err, "Failed to bind the Site listener on "+cfg.PrivateAddr+".")
+
+	// only once the ports are bound, as they show that no other Orbiter is running and using these files
+	removeLeftovers(studioLeftovers)
 	Log(c.InPurple("Starting RCCService..."))
 
 	err = o.pool.start()
