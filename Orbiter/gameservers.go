@@ -35,6 +35,7 @@ type (
 		studioMapFile string // studio only, the private temp copy of its place file, empty when Studio downloads it
 
 		done chan struct{} // closed once the server has been stopped
+		gone chan struct{} // closed once its tracker has finished with it, so its ports are free
 		stopOnce sync.Once
 		mu sync.Mutex // guards the fields below
 		state Status
@@ -53,6 +54,7 @@ type (
 	gameserverStart struct {
 		done chan struct{}
 		server *gameserver // published before done is closed, nil on failure
+		previous *gameserver // the closed server still being torn down on this start's ports, if any
 		closing bool // guarded by gsMu, set when a close arrives before the server is registered
 	}
 )
@@ -62,6 +64,9 @@ const (
 
 	// how long a tracker waits for an RCC job's ready signal
 	rccReadyTimeout = 120 * time.Second
+
+	// how long a start waits for the place's previous server to finish closing
+	closeTimeout = 10 * time.Second
 
 	// a hosted RCC server is only stopped once the engine has been silent this long. Its heartbeat arrives about every 30 seconds
 	rccGracePeriod = 90 * time.Second
@@ -143,11 +148,9 @@ func (s *gameserver) status() Status {
 	return s.state
 }
 
-// stop closes the server: its state moves to Closed, then the process or job, and the relay are shut down. Calling it again does nothing
+// stop closes the server: its state moves to Closed, then the process or job, and the relay are shut down. Calling it again only waits for the first call to finish
 func (s *gameserver) stop() {
-	if !s.setStatus(Closed) {
-		return
-	}
+	s.setStatus(Closed)
 
 	s.stopOnce.Do(func() {
 		if s.stopFn != nil {
@@ -193,6 +196,7 @@ func newGameserver(id int, engine string, relay *udpRelay) *gameserver {
 		engine: engine,
 		relay: relay,
 		done: make(chan struct{}),
+		gone: make(chan struct{}),
 		state: Starting,
 		changed: make(chan struct{}),
 	}
@@ -428,6 +432,8 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 
 	defer o.gsMu.Unlock()
 
+	var previous *gameserver
+
 	for other := range o.starting {
 		if other != id && idToPort(other) == port {
 			return false, fmt.Errorf("gameserver id %d shares port %d with gameserver %d", id, port, other)
@@ -435,7 +441,13 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 	}
 
 	for other, s := range o.servers {
-		if other != id && s.status() != Closed && idToPort(other) == port {
+		if idToPort(other) != port {
+			continue
+		}
+
+		if s.status() == Closed {
+			previous = s
+		} else if other != id {
 			return false, fmt.Errorf("gameserver id %d shares port %d with gameserver %d", id, port, other)
 		}
 	}
@@ -457,6 +469,7 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 
 	o.starting[id] = &gameserverStart{
 		done: make(chan struct{}),
+		previous: previous,
 	}
 
 	return true, nil
@@ -669,6 +682,7 @@ func (o *orbiter) track(s *gameserver, id int) {
 	// again now that Studio has exited, as Windows won't remove files that it still had open when it was killed
 	s.removeStudioFiles()
 	o.removeServer(id, s)
+	close(s.gone)
 }
 
 // waitForServer returns the server registered for id, waiting up to timeout for one, or until ctx ends
@@ -792,6 +806,26 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	return server, nil
 }
 
+// waitForPrevious waits for the closed server that a claimed start replaces, which holds its ports until it has been torn down
+func (o *orbiter) waitForPrevious(id int) error {
+	o.gsMu.Lock()
+
+	previous := o.starting[id].previous
+
+	o.gsMu.Unlock()
+
+	if previous == nil {
+		return nil
+	}
+
+	select {
+	case <-previous.gone:
+		return nil
+	case <-time.After(closeTimeout):
+		return fmt.Errorf("gameserver %d is still closing", previous.id)
+	}
+}
+
 // newServer starts a gameserver on an engine
 func (o *orbiter) newServer(engine string, id int) (*gameserver, error) {
 	if engine == engineRCC {
@@ -835,6 +869,14 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := o.waitForPrevious(id); err != nil {
+		o.abandonStart(id)
+		Log(c.InRed("[start] " + err.Error()))
+		writeError(w, http.StatusConflict, err.Error())
+
+		return
+	}
+
 	server, err := o.newServer(engine, id)
 	if err != nil {
 		o.abandonStart(id)
@@ -846,11 +888,10 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 
 	deferred, ok := o.registerServer(id, server)
 	if !ok {
-		// the claim is held until the server has stopped, so a new start can't collide with its port
+		// the claim is held until the server is gone, so a new start can't collide with its ports
 		server.stop()
+		o.track(server, id)
 		o.abandonStart(id)
-
-		go o.track(server, id)
 
 		Log(c.InYellow(fmt.Sprintf("[start] %d was closed while it was starting", id)))
 		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver %d was closed while it was starting", id))

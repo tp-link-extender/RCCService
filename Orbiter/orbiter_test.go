@@ -976,3 +976,64 @@ func captureStdout(t *testing.T, f func()) string {
 
 	return string(out)
 }
+
+// a closing server holds its relay port and job id until RCC has answered the close
+func TestStartWaitsForTheClosingServer(t *testing.T) {
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if strings.HasSuffix(call.action, "CloseJob") {
+			time.Sleep(300 * time.Millisecond)
+		}
+
+		w.Write([]byte("ok"))
+	})
+	inst.kind = "host"
+	inst.jobs["other"] = &job{
+		id: "other",
+		kind: "host",
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(serveLoadscript))
+	}))
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/24002?engine=rcc", testKey); rec.Code != http.StatusAccepted {
+		t.Fatalf("first start = %d; %s", rec.Code, rec.Body)
+	}
+
+	server, _ := o.gameserverByID(24002)
+	go server.stop()
+	waitFor(t, "the close", func() bool {
+		return server.status() == Closed
+	})
+
+	if rec := serve(o.privateMux(), "PUT", "/gameserver/24002?engine=rcc", testKey); rec.Code != http.StatusAccepted {
+		t.Errorf("start during teardown = %d; %s", rec.Code, rec.Body)
+	}
+	serve(o.privateMux(), "DELETE", "/gameserver/24002", testKey)
+}
+
+func TestStopWaitsForAStopInProgress(t *testing.T) {
+	s := newGameserver(9, engineRCC, &udpRelay{})
+	stopping := make(chan struct{})
+	s.stopFn = func() error {
+		close(stopping)
+		time.Sleep(50 * time.Millisecond)
+
+		return nil
+	}
+
+	go s.stop()
+
+	<-stopping
+	s.stop()
+
+	select {
+	case <-s.done:
+	default:
+		t.Error("a second stop returned before the server had stopped")
+	}
+}
