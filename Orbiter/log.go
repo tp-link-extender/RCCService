@@ -50,7 +50,7 @@ func Fatal(err error, txt string) {
 }
 
 func newStdLogWriter() *stdLogWriter {
-	return &stdLogWriter{
+	return {
 		emit: Log,
 	}
 }

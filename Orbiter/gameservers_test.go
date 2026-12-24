@@ -63,7 +63,7 @@ func TestStopRemovesTheStudioServeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := newGameserver(7, engineStudio, &udpRelay{})
+	s := newGameserver(7, engineStudio, {})
 	s.serveScriptFile = path
 
 	s.stop()

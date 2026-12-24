@@ -54,7 +54,7 @@ func TestCheckSystemDLLs(t *testing.T) {
 	t.Run("found in SysWOW64", func(t *testing.T) {
 		root := t.TempDir()
 
-		writeDLL(t, root, "SysWOW64", []byte{'M', 'Z'})
+		writeDLL(t, root, "SysWOW64", {'M', 'Z'})
 
 		if err := checkSystemDLLs(rccSystemDLLs, root); err != nil {
 			t.Errorf("checkSystemDLLs with the DLL in SysWOW64 = %v, want nil", err)
@@ -84,7 +84,7 @@ func TestFindRCCExe(t *testing.T) {
 		}
 
 		for _, dll := range rccDLLs {
-			if err := os.WriteFile(filepath.Join(filepath.Dir(path), dll), []byte{'M', 'Z'}, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), dll), {'M', 'Z'}, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -790,7 +790,7 @@ func testPoolWithRCC(t *testing.T, respond func(w http.ResponseWriter, call soap
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 
-			respond(w, soapCall{
+			respond(w, {
 				action: r.Header.Get("SOAPAction"),
 				body: string(body),
 			})
@@ -1035,7 +1035,7 @@ func TestSubmitTimeoutClosesTheJobOnASharedInstance(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	})
 	inst.kind = "host"
-	inst.jobs["other"] = &job{
+	inst.jobs["other"] = {
 		id: "other",
 		kind: "host",
 	}

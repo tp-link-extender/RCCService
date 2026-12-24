@@ -97,7 +97,7 @@ func (s *gameserver) info() gameserverInfo {
 
 	defer s.mu.Unlock()
 
-	return gameserverInfo{
+	return {
 		Pid: s.pid,
 		StartTime: s.startTime,
 		Status: s.state,
@@ -185,7 +185,7 @@ func (s *gameserver) watch() (Status, <-chan struct{}) {
 }
 
 func newGameserver(id int, engine string, relay *udpRelay) *gameserver {
-	return &gameserver{
+	return {
 		id: id,
 		pid: os.Getpid(),
 		startTime: time.Now().UnixMilli(),

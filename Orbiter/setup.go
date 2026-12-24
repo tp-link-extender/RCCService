@@ -387,23 +387,23 @@ func setupURL(domain string) (string, error) {
 func setupYearEntry(payload setupPayload, year, platform string) (setupYear, error) {
 	entry, ok := payload.Years[year][platform]
 	if !ok {
-		return setupYear{}, fmt.Errorf("setup manifest has no %s entry for %s", year, platform)
+		return {}, fmt.Errorf("setup manifest has no %s entry for %s", year, platform)
 	}
 
 	if err := checkVersion(entry.Version); err != nil {
-		return setupYear{}, err
+		return {}, err
 	}
 
 	if entry.Size <= 0 {
-		return setupYear{}, fmt.Errorf("setup manifest size for %s must be positive", year)
+		return {}, fmt.Errorf("setup manifest size for %s must be positive", year)
 	}
 
 	if entry.Size > maxSetupDownloadBytes {
-		return setupYear{}, fmt.Errorf("setup manifest size for %s exceeds %d bytes: %w", year, maxSetupDownloadBytes, errSetupDownloadTooLarge)
+		return {}, fmt.Errorf("setup manifest size for %s exceeds %d bytes: %w", year, maxSetupDownloadBytes, errSetupDownloadTooLarge)
 	}
 
 	if !setupHashPattern.MatchString(entry.Hash) {
-		return setupYear{}, fmt.Errorf("setup manifest hash for %s is not 64 lowercase hex characters", year)
+		return {}, fmt.Errorf("setup manifest hash for %s is not 64 lowercase hex characters", year)
 	}
 
 	return entry, nil
@@ -414,31 +414,31 @@ func verifySetupManifest(data []byte, pub *ecdsa.PublicKey) (setupPayload, error
 	var manifest setupManifest
 
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return setupPayload{}, fmt.Errorf("decode manifest: %w", err)
+		return {}, fmt.Errorf("decode manifest: %w", err)
 	}
 
 	payloadBytes, err := base64.StdEncoding.DecodeString(manifest.Payload)
 	if err != nil {
-		return setupPayload{}, fmt.Errorf("decode manifest payload: %w", err)
+		return {}, fmt.Errorf("decode manifest payload: %w", err)
 	}
 
 	signature, err := base64.StdEncoding.DecodeString(manifest.Signature)
 	if err != nil {
-		return setupPayload{}, fmt.Errorf("decode manifest signature: %w", err)
+		return {}, fmt.Errorf("decode manifest signature: %w", err)
 	}
 
 	if digest := sha256.Sum256(payloadBytes); !ecdsa.VerifyASN1(pub, digest[:], signature) {
-		return setupPayload{}, errors.New("invalid setup manifest signature")
+		return {}, errors.New("invalid setup manifest signature")
 	}
 
 	var payload setupPayload
 
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return setupPayload{}, fmt.Errorf("decode manifest payload JSON: %w", err)
+		return {}, fmt.Errorf("decode manifest payload JSON: %w", err)
 	}
 
 	if payload.Algorithm != setupAlgorithm {
-		return setupPayload{}, fmt.Errorf("unsupported setup manifest algorithm %q", payload.Algorithm)
+		return {}, fmt.Errorf("unsupported setup manifest algorithm %q", payload.Algorithm)
 	}
 
 	return payload, nil
@@ -448,27 +448,27 @@ func verifySetupManifest(data []byte, pub *ecdsa.PublicKey) (setupPayload, error
 func fetchSetupManifest(baseURL string, pub *ecdsa.PublicKey) (setupPayload, error) {
 	res, err := setupClient.Get(fmt.Sprintf("%s/manifest.json", baseURL))
 	if err != nil {
-		return setupPayload{}, fmt.Errorf("get manifest from setup: %w", err)
+		return {}, fmt.Errorf("get manifest from setup: %w", err)
 	}
 
 	defer res.Body.Close()
 
 	if res.StatusCode != http.StatusOK {
-		return setupPayload{}, fmt.Errorf("get manifest from setup: unexpected status %s", res.Status)
+		return {}, fmt.Errorf("get manifest from setup: unexpected status %s", res.Status)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxManifestBytes+1))
 	if err != nil {
-		return setupPayload{}, fmt.Errorf("read setup manifest: %w", err)
+		return {}, fmt.Errorf("read setup manifest: %w", err)
 	}
 
 	if len(body) > maxManifestBytes {
-		return setupPayload{}, fmt.Errorf("setup manifest response exceeds %d bytes", maxManifestBytes)
+		return {}, fmt.Errorf("setup manifest response exceeds %d bytes", maxManifestBytes)
 	}
 
 	payload, err := verifySetupManifest(body, pub)
 	if err != nil {
-		return setupPayload{}, fmt.Errorf("verify setup manifest: %w", err)
+		return {}, fmt.Errorf("verify setup manifest: %w", err)
 	}
 
 	return payload, nil

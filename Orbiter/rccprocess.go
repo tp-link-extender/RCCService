@@ -29,7 +29,7 @@ func checkDLL(path string) error {
 		return fmt.Errorf("%s is too short to be a DLL: %w", path, err)
 	}
 
-	if magic != [2]byte{'M', 'Z'} {
+	if (magic != {'M', 'Z'}) {
 		return fmt.Errorf("%s is not a valid DLL (no MZ header), restore it from git", path)
 	}
 

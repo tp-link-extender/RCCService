@@ -16,7 +16,7 @@ func envOf(values map[string]string) func(string) (string, bool) {
 
 // validEnv is the smallest environment the Orbiter starts with
 func validEnv() map[string]string {
-	return map[string]string{
+	return {
 		"DOMAIN": "mercs.dev",
 		"ENV": "dev",
 		"HOST_EXPIRATION": "300",

@@ -70,7 +70,7 @@ func studioStartupInfo(pid int) string {
 
 	studioWindowsMu.Lock()
 
-	studioWindowsFound = studioWindows{
+	studioWindowsFound = {
 		pid: uint32(pid),
 	}
 	err := windows.EnumWindows(countStudioWindows, nil)

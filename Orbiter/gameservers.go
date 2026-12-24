@@ -114,7 +114,7 @@ func (o *orbiter) listRoute(w http.ResponseWriter, r *http.Request) {
 
 	for id, s := range o.servers {
 		if info := s.info(); info.Status != Closed {
-			list = append(list, [2]any{id, info})
+			list = append(list, {id, info})
 		}
 	}
 	o.gsMu.Unlock()
@@ -299,7 +299,7 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 	// a closed server which is still being torn down must not take the new server's statuses
 	delete(o.servers, id)
 
-	o.starting[id] = &gameserverStart{
+	o.starting[id] = {
 		done: make(chan struct{}),
 		previous: previous,
 	}
@@ -348,7 +348,7 @@ func (o *orbiter) streamRoute(w http.ResponseWriter, r *http.Request) {
 	sendStatus := func(status Status) {
 		w.Write([]byte("data: "))
 		enc.Encode(status)
-		w.Write([]byte{'\n'})
+		w.Write({'\n'})
 		flusher.Flush()
 	}
 

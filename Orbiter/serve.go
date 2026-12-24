@@ -103,7 +103,7 @@ func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, erro
 	var headers []string
 
 	if studioMap != "" {
-		headers = []string{"X-Mercury-Studio-Map", studioMap}
+		headers = {"X-Mercury-Studio-Map", studioMap}
 	}
 
 	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d/serve", id), nil, headers...)

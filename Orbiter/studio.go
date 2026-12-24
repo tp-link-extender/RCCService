@@ -59,10 +59,10 @@ func studioArgv(exePath, serveFile string) []string {
 
 	if runtime.GOOS == "windows" {
 		// Let Studio process its initial UI events before loading the host and place.
-		return []string{exePath, "-testMode", "-script", "delay(1,function() " + load + " end)"}
+		return {exePath, "-testMode", "-script", "delay(1,function() " + load + " end)"}
 	}
 
-	return []string{"wine", exePath, "-script", load}
+	return {"wine", exePath, "-script", load}
 }
 
 func studioCommand(exePath, serveFile string) *exec.Cmd {

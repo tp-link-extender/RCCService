@@ -70,7 +70,7 @@ func TestExtractVersionEntries(t *testing.T) {
 
 	// an explicit directory entry is created alongside the file inside it
 	dir := t.TempDir()
-	archive := build(t, []tar.Header{
+	archive := build(t, {
 		{
 			Name: "content/",
 			Typeflag: tar.TypeDir,
@@ -93,7 +93,7 @@ func TestExtractVersionEntries(t *testing.T) {
 	}
 
 	// a symlink entry is refused rather than created
-	archive = build(t, []tar.Header{
+	archive = build(t, {
 		{
 			Name: "link",
 			Typeflag: tar.TypeSymlink,
@@ -120,7 +120,7 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 		tw := tar.NewWriter(&buf)
 
 		for _, name := range names {
-			if err := tw.WriteHeader(&tar.Header{
+			if err := tw.WriteHeader({
 				Typeflag: tar.TypeReg,
 				Name: name,
 				Size: 4,
@@ -256,7 +256,7 @@ func assertNoSetupLeftovers(t *testing.T) {
 func setupYearForArchive(version string, archive []byte) setupYear {
 	sum := sha3.Sum256(archive)
 
-	return setupYear{
+	return {
 		Version: version,
 		Size: int64(len(archive)),
 		Hash: hex.EncodeToString(sum[:]),
@@ -299,7 +299,7 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 	tw := tar.NewWriter(gz)
 
 	for name, body := range files {
-		if err := tw.WriteHeader(&tar.Header{
+		if err := tw.WriteHeader({
 			Name: name,
 			Mode: 0o644,
 			Size: int64(len(body)),
@@ -360,7 +360,7 @@ func testYears(entry setupYear) map[string]map[string]setupYear {
 		panic(err)
 	}
 
-	return map[string]map[string]setupYear{
+	return {
 		"2013": {
 			platform: entry,
 		},
@@ -370,7 +370,7 @@ func testYears(entry setupYear) map[string]map[string]setupYear {
 func signedManifestFor(t *testing.T, key *ecdsa.PrivateKey, version string, archive []byte) []byte {
 	t.Helper()
 
-	return signSetupPayload(t, key, setupPayload{
+	return signSetupPayload(t, key, {
 		Algorithm: "sha3-256",
 		Years: testYears(setupYearForArchive(version, archive)),
 	})
@@ -454,9 +454,9 @@ func TestLoadFromSetupRejectsBadVersionReplies(t *testing.T) {
 	}
 
 	key := useTestSetupKey(t)
-	manifest := signSetupPayload(t, key, setupPayload{
+	manifest := signSetupPayload(t, key, {
 		Algorithm: "sha3-256",
-		Years: testYears(setupYear{
+		Years: testYears({
 			Version: "../evil",
 			Size: 10,
 			Hash: strings.Repeat("a", 64),
@@ -569,7 +569,7 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 		archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
 		entry := setupYearForArchive("1.2.3", archive)
 		entry.Size++
-		manifest := signSetupPayload(t, key, setupPayload{
+		manifest := signSetupPayload(t, key, {
 			Algorithm: "sha3-256",
 			Years: testYears(entry),
 		})
@@ -588,7 +588,7 @@ func TestLoadFromSetupRejectsWrongAlgorithm(t *testing.T) {
 
 	key := useTestSetupKey(t)
 	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
-	manifest := signSetupPayload(t, key, setupPayload{
+	manifest := signSetupPayload(t, key, {
 		Algorithm: "sha256",
 		Years: testYears(setupYearForArchive("1.2.3", archive)),
 	})
@@ -608,9 +608,9 @@ func TestLoadFromSetupRequiresThisPlatformsEntry(t *testing.T) {
 
 	key := useTestSetupKey(t)
 	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
-	manifest := signSetupPayload(t, key, setupPayload{
+	manifest := signSetupPayload(t, key, {
 		Algorithm: "sha3-256",
-		Years: map[string]map[string]setupYear{
+		Years: {
 			"2013": {
 				"other-platform": setupYearForArchive("1.2.3", archive),
 			},

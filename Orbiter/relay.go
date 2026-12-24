@@ -299,8 +299,8 @@ func (r *udpRelay) run() {
 			}
 
 			now := time.Now()
-			s = &udpSession{
-				client: &net.UDPAddr{
+			s = {
+				client: {
 					IP: clientAddr.IP.To4(),
 					Port: clientAddr.Port,
 				},
@@ -353,7 +353,7 @@ func startRelay(id int) (*udpRelay, error) {
 		port: idToPort(id) + proxyOffset,
 	}
 
-	conn, err := net.ListenUDP(proto, &net.UDPAddr{
+	conn, err := net.ListenUDP(proto, {
 		IP: net.IPv4zero,
 		Port: r.port,
 	})

@@ -117,7 +117,7 @@ func TestPostRenderUpdateContract(t *testing.T) {
 
 	defer site.Close()
 
-	o := newOrbiter(config{
+	o := newOrbiter({
 		Key: "0123456789abcdef-long",
 		SiteURL: site.URL,
 	}, "v")
@@ -150,7 +150,7 @@ func TestPostRenderUpdateFailsOnNon200(t *testing.T) {
 
 	defer site.Close()
 
-	o := newOrbiter(config{
+	o := newOrbiter({
 		Key: "0123456789abcdef-long",
 		SiteURL: site.URL,
 	}, "v")
@@ -187,7 +187,7 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 }
 
 func TestReadPingBodyRejectsCorruptGzip(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader([]byte{0x1f, 0x8b, 'x'}))
+	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader({0x1f, 0x8b, 'x'}))
 
 	if _, err := readCallbackBody(httptest.NewRecorder(), req, maxPingBytes); !errors.Is(err, errBadCallback) {
 		t.Errorf("corrupt gzipped ping error = %v, want a bad callback error", err)
@@ -270,7 +270,7 @@ func oversizedPNGHeader(width, height int) []byte {
 	var buf bytes.Buffer
 
 	buf.Write([]byte("\x89PNG\r\n\x1a\n"))
-	buf.Write([]byte{0, 0, 0, 13})
+	buf.Write({0, 0, 0, 13})
 	buf.WriteString("IHDR")
 
 	var data [13]byte

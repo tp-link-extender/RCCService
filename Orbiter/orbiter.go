@@ -88,11 +88,11 @@ func newOrbiter(cfg config, version string) *orbiter {
 		privatePortReserved = port
 	}
 
-	return &orbiter{
+	return {
 		cfg: cfg,
 		version: version,
 		pool: newPool(cfg, loopbackPort, privatePortReserved, publicPort),
-		site: &http.Client{
+		site: {
 			Timeout: 60 * time.Second,
 		},
 		servers: make(map[int]*gameserver),

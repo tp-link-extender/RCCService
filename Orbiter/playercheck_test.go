@@ -28,7 +28,7 @@ func TestHostScriptRemovesPlayers(t *testing.T) {
 		t.Skipf("lune is not available: %v", err)
 	}
 
-	script := hostScriptFor(config{
+	script := hostScriptFor({
 		Domain: "mercs.dev",
 	}, serveLoadscript, 42, "tok")
 	path := filepath.Join(t.TempDir(), "host.luau")
@@ -67,7 +67,7 @@ func checkSite(t *testing.T, respond http.HandlerFunc) (o *orbiter, check func(i
 		t.Fatal(err)
 	}
 
-	o.registerServer(7, newGameserver(7, engineRCC, &udpRelay{}))
+	o.registerServer(7, newGameserver(7, engineRCC, {}))
 
 	return o, func(id, body string) *httptest.ResponseRecorder {
 		return serveBody(o.loopbackMux(), http.MethodPost, "/checkplayers/"+id+"/"+token, "", body)
@@ -278,7 +278,7 @@ func TestCheckPlayersStateEndsWithItsGameserver(t *testing.T) {
 
 	o.removeServer(7, old)
 	expectAnswer(t, check("7", `["a"]`), http.StatusOK, "OK")
-	o.registerServer(7, newGameserver(7, engineRCC, &udpRelay{}))
+	o.registerServer(7, newGameserver(7, engineRCC, {}))
 	expectAnswer(t, check("7", `["a"]`), http.StatusOK, "OK")
 	waitForAnswer(t, o)
 }

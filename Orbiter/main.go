@@ -35,7 +35,7 @@ func certLogger(w io.Writer) *zap.Logger {
 
 // newHTTPServer wraps a handler with a header deadline, idle timeout and header size cap, so a slow or idle client can't hold a connection open forever. There's no read body or write deadline, as large pings/render scripts can be slow to arrive and status streams stay open for as long as a server is starting
 func newHTTPServer(h http.Handler) *http.Server {
-	return &http.Server{
+	return {
 		Handler: h,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: httpIdleTimeout,
@@ -61,7 +61,7 @@ func servePublic(o *orbiter, cfg config) {
 	gsDomain := "gs." + cfg.Domain
 	certmagic.Default.Logger = certLogger(os.Stdout)
 
-	if err := certmagic.HTTPS([]string{gsDomain}, o.publicMux()); err != nil {
+	if err := certmagic.HTTPS({gsDomain}, o.publicMux()); err != nil {
 		Log(c.InRed("Failed to start public status server with HTTPS: " + err.Error()))
 	}
 }

@@ -119,7 +119,7 @@ func TestRenderPingTokenIsAddedAndRequired(t *testing.T) {
 }
 
 func TestStopIsOnceAndNeverReopens(t *testing.T) {
-	s := newGameserver(9, engineRCC, &udpRelay{})
+	s := newGameserver(9, engineRCC, {})
 
 	var calls int
 
@@ -152,7 +152,7 @@ func TestStopIsOnceAndNeverReopens(t *testing.T) {
 }
 
 func TestStopWaitsForAStopInProgress(t *testing.T) {
-	s := newGameserver(9, engineRCC, &udpRelay{})
+	s := newGameserver(9, engineRCC, {})
 	stopping := make(chan struct{})
 	s.stopFn = func() error {
 		close(stopping)
@@ -174,7 +174,7 @@ func TestStopWaitsForAStopInProgress(t *testing.T) {
 }
 
 func TestWatchWakesOnChange(t *testing.T) {
-	s := newGameserver(10, engineStudio, &udpRelay{})
+	s := newGameserver(10, engineStudio, {})
 	_, changed := s.watch()
 
 	go func() {
@@ -237,7 +237,7 @@ func startSite(t *testing.T, release <-chan struct{}) (site *httptest.Server, re
 
 	reached := make(chan struct{}, 1)
 	site = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reached <- struct{}{}
+		reached <- {}
 
 		<-release
 		w.Write([]byte(serveLoadscript))
@@ -268,9 +268,9 @@ func TestApplyStatusClosedAndUnoccupiedStop(t *testing.T) {
 	o := testOrbiter(t)
 
 	for _, status := range []string{"Closed", "Unoccupied"} {
-		s := newGameserver(10, engineRCC, &udpRelay{})
+		s := newGameserver(10, engineRCC, {})
 
-		o.applyStatus(s, []string{status})
+		o.applyStatus(s, {status})
 
 		select {
 		case <-s.done:
@@ -286,13 +286,13 @@ func TestApplyStatusClosedAndUnoccupiedStop(t *testing.T) {
 
 func TestApplyStatusDrivesState(t *testing.T) {
 	o := testOrbiter(t)
-	s := newGameserver(9, engineRCC, &udpRelay{})
+	s := newGameserver(9, engineRCC, {})
 
 	if !s.lastPushTime().IsZero() {
 		t.Fatalf("a fresh gameserver already has a push time")
 	}
 
-	o.applyStatus(s, []string{"Heartbeat"})
+	o.applyStatus(s, {"Heartbeat"})
 
 	if s.status() != Starting {
 		t.Errorf("a heartbeat moved the server to %d, want Starting", s.status())
@@ -302,19 +302,19 @@ func TestApplyStatusDrivesState(t *testing.T) {
 		t.Errorf("a heartbeat did not record the push time (since = %v)", since)
 	}
 
-	o.applyStatus(s, []string{"Ready"})
+	o.applyStatus(s, {"Ready"})
 
 	if s.status() != Running {
 		t.Errorf("Ready left the server at %d, want Running", s.status())
 	}
 
-	o.applyStatus(s, []string{"Ready"})
+	o.applyStatus(s, {"Ready"})
 
 	if s.status() != Running {
 		t.Errorf("a second Ready moved the server to %d, want Running", s.status())
 	}
 
-	o.applyStatus(s, []string{"PlayerAdded", "123"})
+	o.applyStatus(s, {"PlayerAdded", "123"})
 
 	if s.status() != Running {
 		t.Errorf("a player joining moved the server to %d, want Running", s.status())
@@ -403,23 +403,23 @@ func TestConcurrentPortCollidingStartsClaimOnce(t *testing.T) {
 
 func TestDeferredStatusIsAppliedOnRegister(t *testing.T) {
 	o := testOrbiter(t)
-	if o.deferOrGet(13, []string{"Ready"}); len(o.pending[13]) != 0 {
+	if o.deferOrGet(13, {"Ready"}); len(o.pending[13]) != 0 {
 		t.Errorf("a status was held for a place that isn't starting")
 	}
 
 	o.reserveStart(12)
 
-	if got := o.deferOrGet(12, []string{"Ready"}); got != nil {
+	if got := o.deferOrGet(12, {"Ready"}); got != nil {
 		t.Fatalf("deferOrGet found a server that isn't there")
 	}
 
-	s := newGameserver(12, engineRCC, &udpRelay{})
+	s := newGameserver(12, engineRCC, {})
 
 	if deferred, _ := o.registerServer(12, s); len(deferred) != 1 || deferred[0][0] != "Ready" {
 		t.Fatalf("deferred = %v, want the Ready status", deferred)
 	}
 
-	if o.deferOrGet(12, []string{"Ready"}) != s {
+	if o.deferOrGet(12, {"Ready"}) != s {
 		t.Errorf("a registered server wasn't returned")
 	}
 }
@@ -521,12 +521,12 @@ func TestHostPingRejectsUnknownStatus(t *testing.T) {
 
 func TestListOmitsClosedAndProxyField(t *testing.T) {
 	o := testOrbiter(t)
-	open := newGameserver(3, engineRCC, &udpRelay{})
+	open := newGameserver(3, engineRCC, {})
 
 	open.setStatus(Running)
 
 	o.servers[3] = open
-	closed := newGameserver(4, engineRCC, &udpRelay{})
+	closed := newGameserver(4, engineRCC, {})
 
 	closed.setStatus(Closed)
 
@@ -610,7 +610,7 @@ func TestLogsKeepRequestTextOnOneLine(t *testing.T) {
 
 		serve(o.privateMux(), "GET", "/render/x%0A2026-01-01%20forged", "wrong")
 		serve(o.privateMux(), "DELETE", "/gameserver/x%0A2026-01-01%20forged", "wrong")
-		o.applyStatus(newGameserver(1, engineRCC, &udpRelay{}), []string{"PlayerAdded", "5\r2026-01-01 forged"})
+		o.applyStatus(newGameserver(1, engineRCC, {}), {"PlayerAdded", "5\r2026-01-01 forged"})
 	}); strings.Contains(out, "\n2026-01-01 forged") || strings.Contains(out, "\r") {
 		t.Errorf("request text forged a log line:\n%q", out)
 	}
@@ -676,11 +676,11 @@ func TestPrivateRoutesNeedTheKey(t *testing.T) {
 
 func TestRemoveServerKeepsANewerServer(t *testing.T) {
 	o := testOrbiter(t)
-	old := newGameserver(20, engineRCC, &udpRelay{})
+	old := newGameserver(20, engineRCC, {})
 
 	o.registerServer(20, old)
 
-	fresh := newGameserver(20, engineRCC, &udpRelay{})
+	fresh := newGameserver(20, engineRCC, {})
 
 	o.registerServer(20, fresh)
 	o.removeServer(20, old)
@@ -709,7 +709,7 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 
 	o.abandonStart(5)
 
-	running := newGameserver(6, engineRCC, &udpRelay{})
+	running := newGameserver(6, engineRCC, {})
 
 	running.setStatus(Running)
 	o.registerServer(6, running)
@@ -718,7 +718,7 @@ func TestReserveStartClaimsOnce(t *testing.T) {
 		t.Errorf("reserveStart claimed a place that is already running")
 	}
 
-	closed := newGameserver(7, engineRCC, &udpRelay{})
+	closed := newGameserver(7, engineRCC, {})
 
 	closed.stop()
 	o.registerServer(7, closed)
@@ -788,7 +788,7 @@ func TestShutdownStopsStudio(t *testing.T) {
 	}
 
 	o := testOrbiter(t)
-	s := newGameserver(3, engineStudio, &udpRelay{})
+	s := newGameserver(3, engineStudio, {})
 	s.cmd = cmd
 
 	o.registerServer(3, s)
@@ -811,7 +811,7 @@ func TestShutdownStopsStudio(t *testing.T) {
 
 func TestStartRejectsPortCollidingGameserver(t *testing.T) {
 	o := testOrbiter(t)
-	running := newGameserver(5, engineRCC, &udpRelay{})
+	running := newGameserver(5, engineRCC, {})
 
 	running.setStatus(Running)
 	o.registerServer(5, running)
@@ -841,7 +841,7 @@ func TestStartRejectsUnknownEngine(t *testing.T) {
 
 func TestStartRunningGameserverIsAccepted(t *testing.T) {
 	o := testOrbiter(t)
-	running := newGameserver(7, engineRCC, &udpRelay{})
+	running := newGameserver(7, engineRCC, {})
 
 	running.setStatus(Running)
 
@@ -866,7 +866,7 @@ func TestStartWaitsForTheClosingServer(t *testing.T) {
 		w.Write([]byte("ok"))
 	})
 	inst.kind = "host"
-	inst.jobs["other"] = &job{
+	inst.jobs["other"] = {
 		id: "other",
 		kind: "host",
 	}
@@ -901,13 +901,13 @@ func TestStartWaitsForTheClosingServer(t *testing.T) {
 
 func TestStatusIsHeldForANewStartOverAClosedServer(t *testing.T) {
 	o := testOrbiter(t)
-	old := newGameserver(8, engineRCC, &udpRelay{})
+	old := newGameserver(8, engineRCC, {})
 
 	o.registerServer(8, old)
 	old.setStatus(Closed)
 	o.reserveStart(8)
 
-	if s := o.deferOrGet(8, []string{"Ready"}); s != nil || len(o.pending[8]) != 1 {
+	if s := o.deferOrGet(8, {"Ready"}); s != nil || len(o.pending[8]) != 1 {
 		t.Errorf("the new start's Ready status went to the closed server")
 	}
 }
@@ -921,7 +921,7 @@ func TestStreamOfClaimedStart(t *testing.T) {
 		{
 			name: "registered",
 			finish: func(o *orbiter, id int) {
-				s := newGameserver(id, engineRCC, &udpRelay{})
+				s := newGameserver(id, engineRCC, {})
 
 				o.registerServer(id, s)
 				s.setStatus(Running)
@@ -981,7 +981,7 @@ func TestStreamOfClaimedStart(t *testing.T) {
 
 func TestStreamRouteEmitsUntilRunning(t *testing.T) {
 	o := testOrbiter(t)
-	s := newGameserver(11, engineRCC, &udpRelay{})
+	s := newGameserver(11, engineRCC, {})
 
 	o.registerServer(11, s)
 
@@ -1024,7 +1024,7 @@ func TestStreamRouteEmitsUntilRunning(t *testing.T) {
 
 func TestStreamRouteOfRunningServerReturnsAtOnce(t *testing.T) {
 	o := testOrbiter(t)
-	s := newGameserver(12, engineRCC, &udpRelay{})
+	s := newGameserver(12, engineRCC, {})
 
 	s.setStatus(Running)
 	o.registerServer(12, s)
@@ -1069,7 +1069,7 @@ func TestUnauthorizedBodyIsJSON(t *testing.T) {
 func TestUnoccupiedPingIsAnsweredBeforeTheJobCloses(t *testing.T) {
 	o := testOrbiter(t)
 	answered := make(chan struct{})
-	s := newGameserver(6, engineRCC, &udpRelay{})
+	s := newGameserver(6, engineRCC, {})
 	s.stopFn = func() error {
 		select {
 		case <-answered:

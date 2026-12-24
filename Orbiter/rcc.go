@@ -160,7 +160,7 @@ func (p *pool) allocPort() (int, error) {
 
 		conn.Close()
 
-		p.reserved[port] = struct{}{}
+		p.reserved[port] = {}
 
 		return port, nil
 	}

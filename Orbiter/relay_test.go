@@ -7,7 +7,7 @@ import (
 )
 
 func TestCheckServerUpReportsBoundPorts(t *testing.T) {
-	ln, err := net.ListenUDP("udp4", &net.UDPAddr{
+	ln, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
 	})
 	if err != nil {
@@ -30,7 +30,7 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 	const id = 777001
 
 	// a fake gameserver that echoes whatever it receives
-	gs, err := net.ListenUDP("udp4", &net.UDPAddr{
+	gs, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: idToPort(id),
 	})
@@ -60,7 +60,7 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 
 	defer relay.close()
 
-	client, err := net.DialUDP("udp4", nil, &net.UDPAddr{
+	client, err := net.DialUDP("udp4", nil, {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: relay.port,
 	})
@@ -99,7 +99,7 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 func TestRelayLimitsRepliesBeforeSecondClientPacket(t *testing.T) {
 	const id = 777005
 
-	gs, err := net.ListenUDP("udp4", &net.UDPAddr{
+	gs, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: idToPort(id),
 	})
@@ -131,7 +131,7 @@ func TestRelayLimitsRepliesBeforeSecondClientPacket(t *testing.T) {
 
 	defer relay.close()
 
-	client, err := net.DialUDP("udp4", nil, &net.UDPAddr{
+	client, err := net.DialUDP("udp4", nil, {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: relay.port,
 	})
@@ -169,7 +169,7 @@ func relayLocalIP(i int) net.IP {
 func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
 	const id = 777004
 
-	gs, err := net.ListenUDP("udp4", &net.UDPAddr{
+	gs, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: idToPort(id),
 	})
@@ -191,7 +191,7 @@ func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
 			}
 
 			if string(buf[:n]) == "probe" {
-				probes <- struct{}{}
+				probes <- {}
 				continue
 			}
 
@@ -207,9 +207,9 @@ func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
 	defer relay.close()
 
 	for i := range maxRelaySessions {
-		client, err := net.DialUDP("udp4", &net.UDPAddr{
+		client, err := net.DialUDP("udp4", {
 			IP: relayLocalIP(i),
-		}, &net.UDPAddr{
+		}, {
 			IP: net.IPv4(127, 0, 0, 1),
 			Port: relay.port,
 		})
@@ -233,9 +233,9 @@ func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
 	}
 
 	// the full table has only unreplied sessions, so the next client evicts the oldest one
-	fresh, err := net.DialUDP("udp4", &net.UDPAddr{
+	fresh, err := net.DialUDP("udp4", {
 		IP: relayLocalIP(maxRelaySessions),
-	}, &net.UDPAddr{
+	}, {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: relay.port,
 	})
@@ -260,7 +260,7 @@ func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
 func startEchoGameserver(t *testing.T, id int) {
 	t.Helper()
 
-	gs, err := net.ListenUDP("udp4", &net.UDPAddr{
+	gs, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
 		Port: idToPort(id),
 	})
@@ -300,9 +300,9 @@ func TestRelayCapsSessions(t *testing.T) {
 
 	// roundTrip reports whether a new client gets its packet echoed through the relay
 	roundTrip := func(localIP net.IP) bool {
-		client, err := net.DialUDP("udp4", &net.UDPAddr{
+		client, err := net.DialUDP("udp4", {
 			IP: localIP,
-		}, &net.UDPAddr{
+		}, {
 			IP: net.IPv4(127, 0, 0, 1),
 			Port: relay.port,
 		})
@@ -345,7 +345,7 @@ func TestRelayCapsSessionsPerIP(t *testing.T) {
 	defer relay.close()
 
 	roundTrip := func() bool {
-		client, err := net.DialUDP("udp4", nil, &net.UDPAddr{
+		client, err := net.DialUDP("udp4", nil, {
 			IP: net.IPv4(127, 0, 0, 1),
 			Port: relay.port,
 		})
