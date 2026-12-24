@@ -382,15 +382,10 @@ func versionInstalled(version string) bool {
 	return err == nil
 }
 
-// installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it
+// installSetupEntry downloads one manifest entry's archive, verifies its size and hash, and extracts it, replacing any unfinished install
 func installSetupEntry(baseURL, platform string, entry setupYear) error {
 	version := entry.Version
 	versionDir := versionPathStart + version
-
-	// a finished install is never replaced; an unfinished one from an interrupted download is
-	if versionInstalled(version) {
-		return fmt.Errorf("client version %s is already installed", version)
-	}
 
 	res, err := setupClient.Get(fmt.Sprintf("%s/%s/%s/%s", baseURL, setupClientYear, platform, version))
 	if err != nil {
@@ -499,39 +494,6 @@ func installSetupEntry(baseURL, platform string, entry setupYear) error {
 	Log(c.InGreen(fmt.Sprintf("Version %s downloaded and extracted successfully", version)))
 
 	return nil
-}
-
-// InstallSetup downloads and extracts a 2013 client version from the setup domain after checking it against the signed manifest
-func InstallSetup(domain, version string) error {
-	if err := checkVersion(version); err != nil {
-		return err
-	}
-
-	baseURL, err := setupURL(domain)
-	if err != nil {
-		return err
-	}
-
-	platform, err := setupPlatformKey()
-	if err != nil {
-		return err
-	}
-
-	payload, err := fetchSetupManifest(baseURL, setupPublicKey)
-	if err != nil {
-		return err
-	}
-
-	entry, err := setupYearEntry(payload, setupClientYear, platform)
-	if err != nil {
-		return err
-	}
-
-	if entry.Version != version {
-		return fmt.Errorf("setup manifest version %q does not match requested version %q", entry.Version, version)
-	}
-
-	return installSetupEntry(baseURL, platform, entry)
 }
 
 // LoadFromSetup returns the 2013 client version the signed setup manifest serves, installing it if it isn't here yet

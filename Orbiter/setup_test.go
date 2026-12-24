@@ -154,19 +154,6 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 	}
 }
 
-func TestInstallSetupRejectsANonNameVersion(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	// no request should be made, so the URL doesn't matter
-	if err := InstallSetup("127.0.0.1:1", "../../escape"); err == nil {
-		t.Fatal("an escaping version was accepted")
-	}
-
-	if _, err := os.Stat("../escape"); !os.IsNotExist(err) {
-		t.Errorf("a directory was created outside Versions")
-	}
-}
-
 func TestLimitReaderReportsItsError(t *testing.T) {
 	l := &limitReader{
 		r: strings.NewReader("abcdef"),
@@ -387,7 +374,7 @@ func useTestSetupKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-func TestInstallSetupRejectsOversizedDownload(t *testing.T) {
+func TestLoadFromSetupRejectsOversizedDownload(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	key := useTestSetupKey(t)
@@ -403,7 +390,7 @@ func TestInstallSetupRejectsOversizedDownload(t *testing.T) {
 
 	defer srv.Close()
 
-	if err := InstallSetup(srv.URL, "1.2.3"); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Errorf("oversized setup download error = %v, want an exceeds error", err)
 	}
 }
@@ -689,12 +676,12 @@ func setupServer(t *testing.T, archive []byte) *httptest.Server {
 	return srv
 }
 
-func TestInstallSetupExtractsAndMarks(t *testing.T) {
+func TestLoadFromSetupExtractsAndMarks(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary", "content/fonts.txt": "font"}))
 
-	if err := InstallSetup(srv.URL, "1.2.3"); err != nil {
+	if _, err := LoadFromSetup(srv.URL); err != nil {
 		t.Fatal(err)
 	}
 
@@ -710,14 +697,9 @@ func TestInstallSetupExtractsAndMarks(t *testing.T) {
 	if !versionInstalled("1.2.3") {
 		t.Errorf("a finished install was not marked as installed")
 	}
-
-	// a finished install is left alone
-	if err := InstallSetup(srv.URL, "1.2.3"); err == nil {
-		t.Errorf("reinstalling a finished version succeeded")
-	}
 }
 
-func TestInstallSetupReplacesAnUnfinishedVersion(t *testing.T) {
+func TestLoadFromSetupReplacesAnUnfinishedVersion(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	stale := filepath.Join("Versions", "version-1.2.3")
@@ -732,7 +714,7 @@ func TestInstallSetupReplacesAnUnfinishedVersion(t *testing.T) {
 
 	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"}))
 
-	if err := InstallSetup(srv.URL, "1.2.3"); err != nil {
+	if _, err := LoadFromSetup(srv.URL); err != nil {
 		t.Fatal(err)
 	}
 
