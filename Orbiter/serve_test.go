@@ -21,6 +21,7 @@ var hostPlaceholders = []string{
 	"_HOSTPING_URL",
 	"_SERVER_TICKET",
 	"_VALIDATE_JOIN_URL",
+	"_CHECK_PLAYERS_URL",
 }
 
 func TestComposeHostScriptFailsWhenTheSiteDoes(t *testing.T) {

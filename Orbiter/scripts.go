@@ -80,22 +80,12 @@ local function rejectPlayer(player)
 	pcall(function() player.Parent = nil end)
 end
 
-local function validateJoin(player)
+local function validateJoin(player, ticket)
 	if _PLACE_ID == 0 then
 		return true
 	end
 
 	if hostServerTicket == "" then
-		return false
-	end
-
-	local appearance = player.CharacterAppearance
-	if type(appearance) ~= "string" then
-		return false
-	end
-
-	local ticket = string.match(appearance, "[?&]joinTicket=([^&#]+)")
-	if not ticket or ticket == "" then
 		return false
 	end
 
@@ -108,6 +98,18 @@ local function validateJoin(player)
 end
 
 local pendingJoins = {}
+
+-- the players let in with a join ticket, matched by ticket as 2 clients of one user share its id
+local admittedPlayers = {}
+local nextPlayerCheck = 0
+
+local function forgetPlayer(list, player)
+	for i = #list, 1, -1 do
+		if list[i].player == player then
+			table.remove(list, i)
+		end
+	end
+end
 
 local function queueJoinCheck(player)
 	print("Player " .. player.userId .. " added")
@@ -127,7 +129,12 @@ local function processJoinChecks()
 
 			if ticket and ticket ~= "" then
 				table.remove(pendingJoins, i)
-				if not validateJoin(player) then
+				if validateJoin(player, ticket) then
+					-- a malformed ticket would have every check refused, and would need escaping in JSON
+					if #ticket <= 64 and not string.find(ticket, "[^%w_%-]") then
+						table.insert(admittedPlayers, { player = player, ticket = ticket })
+					end
+				else
 					print("[Orbiter][RCC]: rejected join for user " .. tostring(player.userId))
 					rejectPlayer(player)
 				end
@@ -140,17 +147,59 @@ local function processJoinChecks()
 	end
 end
 
-Players.PlayerAdded:connect(queueJoinCheck)
-Players.PlayerRemoving:connect(function(player)
-	for i = #pendingJoins, 1, -1 do
-		if pendingJoins[i].player == player then
-			table.remove(pendingJoins, i)
+-- removes the admitted players who may no longer be here, such as those banned since they joined. If anything fails then nobody is removed, and the next check tries again
+local function checkAdmittedPlayers()
+	local now = os.time()
+	if #admittedPlayers == 0 or now < nextPlayerCheck then
+		return
+	end
+	nextPlayerCheck = now + 15
+
+	local tickets = {}
+	for i = 1, math.min(#admittedPlayers, 200) do
+		tickets[i] = '"' .. admittedPlayers[i].ticket .. '"'
+	end
+
+	local ok, response = pcall(function()
+		return game:HttpPost("_CHECK_PLAYERS_URL", "[" .. table.concat(tickets, ",") .. "]", true, "application/json")
+	end)
+	if not ok or type(response) ~= "string" then
+		return
+	end
+
+	local answer = string.match(response .. "\n", "^OK\n(.*)$")
+	if not answer then
+		return
+	end
+
+	local toRemove = {}
+	for ticket in string.gmatch(answer, "[^\n]+") do
+		toRemove[ticket] = true
+	end
+
+	-- listed first, as removing a player changes admittedPlayers
+	local removed = {}
+	for _, entry in ipairs(admittedPlayers) do
+		if toRemove[entry.ticket] then
+			table.insert(removed, entry.player)
 		end
 	end
+
+	for _, player in ipairs(removed) do
+		print("[Orbiter][RCC]: removed user " .. tostring(player.userId) .. ", who may no longer play here")
+		rejectPlayer(player)
+	end
+end
+
+Players.PlayerAdded:connect(queueJoinCheck)
+Players.PlayerRemoving:connect(function(player)
+	forgetPlayer(pendingJoins, player)
+	forgetPlayer(admittedPlayers, player)
 	print("Player " .. player.userId .. " leaving")
 end)
 
 RunService.Heartbeat:connect(processJoinChecks)
+RunService.Heartbeat:connect(checkAdmittedPlayers)
 
 NetworkServer:Start(_SERVER_PORT)
 print "[Orbiter][RCC]: network server started"

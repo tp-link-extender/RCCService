@@ -35,6 +35,8 @@ type (
 		serveScriptFile string // studio only, the private temp file its -script argument loads
 		studioMapFile string // studio only, the private temp copy of its place file, empty when Studio downloads it
 
+		players playerCheck // RCC only
+
 		done chan struct{} // closed once the server has been stopped
 		gone chan struct{} // closed once its tracker has finished with it, so its ports are free
 		stopOnce sync.Once

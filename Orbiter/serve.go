@@ -104,6 +104,11 @@ func validateJoinURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/validatejoin/%d/%s", loopbackPort, id, token)
 }
 
+// checkPlayersURL is where an RCC host script asks which of its players to remove, with the run's ping token
+func checkPlayersURL(id int, token string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/checkplayers/%d/%s", loopbackPort, id, token)
+}
+
 // hostScriptFor fills the host script's placeholders from the config and a serve loadscript
 func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	baseURL := cfg.Domain
@@ -139,7 +144,7 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
+	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
 
 	return replacer.Replace(rccHostScript)
 }
