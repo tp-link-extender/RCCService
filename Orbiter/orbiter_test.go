@@ -1037,3 +1037,50 @@ func TestStopWaitsForAStopInProgress(t *testing.T) {
 		t.Error("a second stop returned before the server had stopped")
 	}
 }
+
+func TestShutdownRefusesStarts(t *testing.T) {
+	o := testOrbiter(t)
+	o.shutdown()
+
+	if claimed, err := o.reserveStart(4); claimed || err == nil {
+		t.Errorf("reserveStart after shutdown = %v, %v, want a refusal", claimed, err)
+	}
+}
+
+func TestShutdownDuringAStudioStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix sleep child process")
+	}
+
+	t.Run("before it launches", func(t *testing.T) {
+		o := testOrbiter(t)
+		cmd := exec.Command("sleep", "30")
+
+		o.reserveStart(4)
+		o.shutdown()
+
+		if err := o.launchStudio(4, cmd); !errors.Is(err, errClosedWhileStarting) || cmd.Process != nil {
+			t.Errorf("launchStudio after shutdown = %v, want errClosedWhileStarting and no process", err)
+		}
+	})
+	t.Run("before it registers", func(t *testing.T) {
+		o := testOrbiter(t)
+		cmd := exec.Command("sleep", "30")
+
+		o.reserveStart(4)
+
+		if err := o.launchStudio(4, cmd); err != nil {
+			t.Fatal(err)
+		}
+
+		o.shutdown()
+
+		start := time.Now()
+
+		cmd.Wait()
+
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Errorf("shutdown left Studio running for %s", elapsed)
+		}
+	})
+}

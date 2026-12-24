@@ -27,6 +27,7 @@ type orbiter struct {
 	starting map[int]*gameserverStart // ids with a start in progress
 	pending map[int][][]string // statuses that arrived before their server was registered
 	added chan struct{} // closed and replaced whenever a server is registered
+	stopping bool // set once the Orbiter is shutting down, when nothing new may start
 
 	// loopback callback tokens, keyed by hostPingKey or renderPingKey (see pingtoken.go)
 	pingMu sync.Mutex
@@ -177,6 +178,17 @@ func renderID(w http.ResponseWriter, r *http.Request) (string, bool) {
 // shutdown stops the engines the Orbiter started, which would otherwise outlive it and keep their ports
 func (o *orbiter) shutdown() {
 	o.gsMu.Lock()
+
+	o.stopping = true
+
+	for _, start := range o.starting {
+		start.closing = true
+
+		// started, but not registered yet
+		if start.cmd != nil {
+			start.cmd.Process.Kill()
+		}
+	}
 
 	studios := make([]*gameserver, 0, len(o.servers))
 

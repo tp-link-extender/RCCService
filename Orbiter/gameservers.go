@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,6 +57,7 @@ type (
 		server *gameserver // published before done is closed, nil on failure
 		previous *gameserver // the closed server still being torn down on this start's ports, if any
 		closing bool // guarded by gsMu, set when a close arrives before the server is registered
+		cmd *exec.Cmd // guarded by gsMu, the Studio process once it has started
 	}
 )
 
@@ -74,6 +76,9 @@ const (
 	// how many statuses are held for a place that's still starting
 	maxPendingStatuses = 16
 )
+
+// errClosedWhileStarting marks a start which was closed before its engine was launched
+var errClosedWhileStarting = errors.New("closed while it was starting")
 
 const (
 	Closed Status = iota
@@ -432,6 +437,10 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 
 	defer o.gsMu.Unlock()
 
+	if o.stopping {
+		return false, errors.New("the Orbiter is shutting down")
+	}
+
 	var previous *gameserver
 
 	for other := range o.starting {
@@ -755,6 +764,26 @@ func studioScriptArg(location string) string {
 	return fmt.Sprintf("dofile(%s)", luaQuote(location))
 }
 
+// launchStudio starts the Studio process of a claimed start, unless the place has been closed since. It holds gsMu, so a shutdown either prevents the process or knows of it
+func (o *orbiter) launchStudio(id int, cmd *exec.Cmd) error {
+	o.gsMu.Lock()
+
+	defer o.gsMu.Unlock()
+
+	start := o.starting[id]
+	if start.closing {
+		return errClosedWhileStarting
+	}
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	start.cmd = cmd
+
+	return nil
+}
+
 // newStudioServer starts a 2013 Studio process with the place's serve script
 func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	exePath, err := filepath.Abs(filepath.Join(versionPathStart+o.version, exeName))
@@ -788,7 +817,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 
 	cmd := studioCommand(exePath, serveFile)
 
-	if err := cmd.Start(); err != nil {
+	if err := o.launchStudio(id, cmd); err != nil {
 		removeServeFile(serveFile)
 		removeServeFile(mapPath)
 		relay.close()
@@ -835,6 +864,14 @@ func (o *orbiter) newServer(engine string, id int) (*gameserver, error) {
 	return o.newStudioServer(id)
 }
 
+// refuseClosedStart answers a start whose place was closed before it finished
+func refuseClosedStart(w http.ResponseWriter, id int) {
+	message := fmt.Sprintf("gameserver %d was closed while it was starting", id)
+
+	Log(c.InYellow("[start] " + message))
+	writeError(w, http.StatusConflict, message)
+}
+
 // startRoute starts a gameserver. Starting a place that's already running, or starting, is not an error
 func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 	id, ok := gameserverID(w, r)
@@ -878,6 +915,13 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	server, err := o.newServer(engine, id)
+	if errors.Is(err, errClosedWhileStarting) {
+		o.abandonStart(id)
+		refuseClosedStart(w, id)
+
+		return
+	}
+
 	if err != nil {
 		o.abandonStart(id)
 		Log(c.InRed(fmt.Sprintf("[start] failed to start gameserver for ID %d: %s", id, err.Error())))
@@ -893,8 +937,7 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 		o.track(server, id)
 		o.abandonStart(id)
 
-		Log(c.InYellow(fmt.Sprintf("[start] %d was closed while it was starting", id)))
-		writeError(w, http.StatusConflict, fmt.Sprintf("gameserver %d was closed while it was starting", id))
+		refuseClosedStart(w, id)
 
 		return
 	}
