@@ -639,13 +639,22 @@ end)
 -- On touch devices we need to recreate the guis on character load.
 local lastControlState = nil
 LocalPlayer.CharacterAdded:connect(function(character)
+	local nextControl = ControlState.Current or lastControlState
 	if UserInputService.TouchEnabled then
+		-- Touch input between removal and spawn can reactivate the old GUI.
+		-- Switch away before rebuilding so SwitchTo enables the new, hidden buttons.
+		if ControlState.Current == ControlModules.Touch then
+			ControlState:SwitchTo(nil)
+		end
 		createTouchGuiContainer()
+		if not nextControl and lastInputType == Enum.UserInputType.Touch then
+			nextControl = ControlModules.Touch
+		end
+		if nextControl == ControlModules.Touch and UserInputService.ModalEnabled then
+			nextControl = nil
+		end
 	end
-	
-	if ControlState.Current == nil then
-		ControlState:SwitchTo(lastControlState)
-	end
+	ControlState:SwitchTo(nextControl)
 end)
 
 LocalPlayer.CharacterRemoving:connect(function(character)
@@ -683,7 +692,7 @@ local switchToInputType = function(newLastInputType)
 	lastInputType = newLastInputType
 	
 	if lastInputType == Enum.UserInputType.Touch then
-				ControlState:SwitchTo(ControlModules.Touch)
+		ControlState:SwitchTo(not IsModalEnabled and ControlModules.Touch or nil)
 	elseif lastInputType == Enum.UserInputType.Keyboard or
 			lastInputType == Enum.UserInputType.MouseButton1 or
 			lastInputType == Enum.UserInputType.MouseButton2 or
