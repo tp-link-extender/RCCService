@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -27,6 +29,7 @@ type orbiter struct {
 	starting map[int]*gameserverStart // ids with a start in progress
 	pending map[int][][]string // statuses that arrived before their server was registered
 	added chan struct{} // closed and replaced whenever a server is registered
+	stopping bool // set once the Orbiter is shutting down, when nothing new may start
 
 	// loopback callback tokens, keyed by hostPingKey or renderPingKey (see pingtoken.go)
 	pingMu sync.Mutex
@@ -80,15 +83,16 @@ func keyMatches(r *http.Request, key string) bool {
 
 func newOrbiter(cfg config, version string) *orbiter {
 	privatePortReserved := privatePort
+
 	if port, err := addrPort(cfg.PrivateAddr); err == nil {
 		privatePortReserved = port
 	}
 
-	return &orbiter{
+	return {
 		cfg: cfg,
 		version: version,
 		pool: newPool(cfg, loopbackPort, privatePortReserved, publicPort),
-		site: &http.Client{
+		site: {
 			Timeout: 60 * time.Second,
 		},
 		servers: make(map[int]*gameserver),
@@ -106,6 +110,7 @@ func (o *orbiter) loopbackMux() http.Handler {
 	mux.HandleFunc("POST /ping/{id}/{token}", o.renderPingRoute)
 	mux.HandleFunc("POST /hostping/{id}/{token}", o.hostPingRoute)
 	mux.HandleFunc("POST /validatejoin/{id}/{token}", o.validateJoinRoute)
+	mux.HandleFunc("POST /checkplayers/{id}/{token}", o.checkPlayersRoute)
 
 	return mux
 }
@@ -117,6 +122,54 @@ func (o *orbiter) publicMux() http.Handler {
 	mux.HandleFunc("GET /{id}", o.streamRoute)
 
 	return mux
+}
+
+// shutdown stops the engines the Orbiter started, which would otherwise outlive it and keep their ports
+func (o *orbiter) shutdown() {
+	o.gsMu.Lock()
+
+	o.stopping = true
+
+	for _, start := range o.starting {
+		start.closing = true
+
+		// started, but not registered yet
+		if start.cmd != nil {
+			start.cmd.Process.Kill()
+		}
+	}
+
+	studios := make([]*gameserver, 0, len(o.servers))
+
+	for _, s := range o.servers {
+		if s.engine == engineStudio {
+			studios = append(studios, s)
+		}
+	}
+	o.gsMu.Unlock()
+
+	for _, s := range studios {
+		s.stop()
+	}
+
+	// RCC gameservers end with their instances
+	o.pool.shutdown()
+}
+
+// siteRequest calls a path on the Site with the Orbiter's key. The caller closes the response's body
+func (o *orbiter) siteRequest(ctx context.Context, method, path string, body io.Reader, headers ...string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, o.cfg.SiteURL+path, body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
+
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+
+	return o.site.Do(req)
 }
 
 // writeError sends the contract's error body: {"error": "<message>"}
@@ -141,7 +194,7 @@ func gameserverID(w http.ResponseWriter, r *http.Request) (int, bool) {
 func (o *orbiter) requireKey(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !keyMatches(r, o.cfg.Key) {
-			Log(c.InRed("Rejected " + r.Method + " " + r.URL.Path + ": missing or wrong bearer"))
+			Log(c.InRed("Rejected " + r.Method + " " + r.URL.EscapedPath() + ": missing or wrong bearer"))
 			writeError(w, http.StatusUnauthorized, "missing or wrong bearer token")
 
 			return

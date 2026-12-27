@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -102,91 +100,16 @@ var (
 	}
 )
 
-// checkDLL reports whether path is a DLL at all: present, and carrying the MZ header every Windows DLL starts with. A placeholder or truncated restore fails the header check instead of killing RCC at load time.
-func checkDLL(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-
-	defer f.Close()
-
-	var magic [2]byte
-
-	if _, err := io.ReadFull(f, magic[:]); err != nil {
-		return fmt.Errorf("%s is too short to be a DLL: %w", path, err)
-	}
-
-	if magic != [2]byte{'M', 'Z'} {
-		return fmt.Errorf("%s is not a valid DLL (no MZ header), restore it from git", path)
-	}
-
-	return nil
-}
-
-// checkSystemDLLs reports whether every dll is installed under root's system directories. A 32-bit process finds a DLL in either System32 (through WOW64 redirection) or SysWOW64, so either location counts.
-func checkSystemDLLs(dlls []string, root string) error {
-	if root == "" {
-		root = `C:\Windows`
-	}
-
-	for _, dll := range dlls {
-		var found bool
-
-		for _, dir := range []string{"System32", "SysWOW64"} {
-			if err := checkDLL(filepath.Join(root, dir, dll)); err == nil {
-				found = true
-				break
-			}
-		}
-
-		if !found {
-			return fmt.Errorf("RCCService needs the system DLL %s, which is not installed: install the DirectX End-User Runtime (June 2010)", dll)
-		}
-	}
-
-	return nil
-}
-
-// findRCCExe resolves where RCCService.exe actually is, preferring the working directory and falling back to its parent. A missing executable would otherwise surface as spawn loops and a bare exit status, so findRCCExe refuses it up front.
-func findRCCExe() (string, error) {
-	var err error
-
-	for _, path := range []string{exePathHere, exePathParent} {
-		if _, err = os.Stat(path); err != nil {
-			continue
-		}
-
-		// name every missing or invalid DLL at once, so a folder stripped of several files is restored in one pass rather than one refusal per file
-		var problems []string
-
-		for _, dll := range rccDLLs {
-			if err := checkDLL(filepath.Join(filepath.Dir(path), dll)); err != nil {
-				problems = append(problems, fmt.Sprintf("%s (%v)", dll, err))
-			}
-		}
-
-		if len(problems) > 0 {
-			return "", fmt.Errorf("RCCService at %s needs these DLLs beside it: %s", path, strings.Join(problems, ", "))
-		}
-
-		if runtime.GOOS == "windows" {
-			if err := checkSystemDLLs(rccSystemDLLs, os.Getenv("SystemRoot")); err != nil {
-				return "", err
-			}
-		}
-
-		return path, nil
-	}
-
-	return "", fmt.Errorf("RCCService executable not found at %s or %s: %w", exePathHere, exePathParent, err)
-}
-
 // stopRenewing ends a job's lease renewal. Crash cleanup, closing and failed submits can race to do this, and closing the channel twice would panic
 func (j *job) stopRenewing() {
 	j.stopOnce.Do(func() {
 		close(j.stopRenew)
 	})
+}
+
+// jobKey keys jobs by kind and id, so a numeric render id can't collide with a host place id
+func jobKey(kind, id string) string {
+	return kind + "/" + id
 }
 
 // newPool builds the job pool. reserved are ports the Orbiter itself listens on
@@ -204,7 +127,7 @@ func newPool(cfg config, reserved ...int) *pool {
 		renewSeconds: cfg.HostExpiration,
 		renew: cfg.HostExpiration > 0,
 		spawnMode: cfg.RCCSpawn,
-		client: &http.Client{
+		client: {
 			Timeout: rccStartTimeout,
 		},
 		jobs: make(map[string]*job),
@@ -217,90 +140,6 @@ func newPool(cfg config, reserved ...int) *pool {
 	}
 
 	return p
-}
-
-// stopped reports whether the pool has begun shutting down
-func (p *pool) stopped() bool {
-	if p.stop == nil {
-		return false
-	}
-
-	select {
-	case <-p.stop:
-		return true
-	default:
-		return false
-	}
-}
-
-// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
-func (p *pool) sleep(d time.Duration) bool {
-	if p.stop == nil {
-		time.Sleep(d)
-
-		return true
-	}
-
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-
-	select {
-	case <-p.stop:
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-// shutdown stops every RCC instance in the pool and prevents new ones from spawning
-func (p *pool) shutdown() {
-	p.shutdownOnce.Do(func() {
-		p.mu.Lock()
-
-		if p.stop != nil {
-			close(p.stop)
-		}
-		instances := slices.Clone(p.instances)
-
-		p.mu.Unlock()
-
-		for _, instance := range instances {
-			instance.kill()
-		}
-	})
-}
-
-// newSOAPRequest builds a SOAP POST with the headers RCCService expects
-func newSOAPRequest(port int, action, body string) (*http.Request, error) {
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://localhost:%d", port), strings.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
-	req.Header.Set("SOAPAction", action)
-
-	return req, nil
-}
-
-// parsePidOutput reads a pid from the lookup's output. No output means no such process has appeared yet, which callers polling for it should treat as (0, nil), not a failure. When several processes match, the first pid wins.
-func parsePidOutput(out []byte) (int, error) {
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 {
-		return 0, nil
-	}
-
-	return strconv.Atoi(fields[0])
-}
-
-// findPid looks up the pid of the RCCService process running a -Console <port>
-func findPid(port int) (int, error) {
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(port)+`') }).ProcessId`).Output()
-	if err != nil {
-		return 0, err
-	}
-
-	return parsePidOutput(out)
 }
 
 func (p *pool) allocPort() (int, error) {
@@ -321,17 +160,12 @@ func (p *pool) allocPort() (int, error) {
 
 		conn.Close()
 
-		p.reserved[port] = struct{}{}
+		p.reserved[port] = {}
 
 		return port, nil
 	}
 
 	return 0, errors.New("no available ports")
-}
-
-// jobKey keys jobs by kind and id, so a numeric render id can't collide with a host place id
-func jobKey(kind, id string) string {
-	return kind + "/" + id
 }
 
 // getJob returns the job of a kind with an id, or nil
@@ -341,6 +175,20 @@ func (p *pool) getJob(kind, id string) *job {
 	defer p.mu.Unlock()
 
 	return p.jobs[jobKey(kind, id)]
+}
+
+// idleShutdown closes an instance if it's a host instance with no active jobs left; the always-on render instance is never shut down this way
+func (p *pool) idleShutdown(instance *rccInstance) {
+	if instance == nil || instance.kind != "host" {
+		return
+	}
+
+	if !instance.retire() {
+		return
+	}
+
+	Log(c.InYellow(fmt.Sprintf("Host instance on port %d has no active jobs, closing it...", instance.port)))
+	instance.kill()
 }
 
 // instanceOf reads a job's instance under the pool lock
@@ -415,10 +263,33 @@ func (p *pool) removeJob(j *job) {
 
 	defer p.mu.Unlock()
 
-	key := jobKey(j.kind, j.id)
-	if p.jobs[key] == j {
+	if key := jobKey(j.kind, j.id); p.jobs[key] == j {
 		delete(p.jobs, key)
 	}
+}
+
+// CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
+func (p *pool) CloseJob(kind, id string) {
+	j := p.getJob(kind, id)
+	if j == nil {
+		return
+	}
+
+	j.closeOnce.Do(func() {
+		j.stopRenewing()
+
+		instance := p.instanceOf(j)
+		if instance != nil {
+			// the job's slot is freed below whether the close lands or not
+			p.closeJobOn(instance, id)
+			instance.mu.Lock()
+			delete(instance.jobs, id)
+			instance.mu.Unlock()
+		}
+
+		p.removeJob(j)
+		p.idleShutdown(instance)
+	})
 }
 
 // freeRenderJob frees a render job's slot. Host jobs are closed with CloseJob
@@ -443,168 +314,13 @@ func (p *pool) freeRenderJob(j *job) {
 // freeRenderSlot frees a render job's slot once its render has finished
 func (p *pool) freeRenderSlot(id string) {
 	p.mu.Lock()
+
 	j := p.jobs[jobKey("render", id)]
 	if j != nil {
 		j.renderFinished = true
 	}
 	p.mu.Unlock()
-
 	p.freeRenderJob(j)
-}
-
-// rccArgv is the command line that starts an RCC instance on a port
-func rccArgv(exe string, port int) []string {
-	argv := []string{exe, "-Console", strconv.Itoa(port)}
-
-	if runtime.GOOS != "windows" {
-		argv = append([]string{"wine"}, argv...)
-	}
-
-	return argv
-}
-
-// countJobs returns how many jobs an instance holds
-func (i *rccInstance) countJobs() int {
-	i.mu.Lock()
-
-	defer i.mu.Unlock()
-
-	return len(i.jobs)
-}
-
-// kill stops an instance: alive=false, then removes the process itself
-func (i *rccInstance) kill() {
-	i.mu.Lock()
-
-	i.alive = false
-	child := i.child
-	pid := i.pid
-
-	i.mu.Unlock()
-
-	switch {
-	case child != nil && child.Process != nil:
-		child.Process.Kill()
-	case pid > 0:
-		if err := exec.Command("taskkill", "/F", "/PID", strconv.Itoa(pid), "/T").Run(); err != nil {
-			Log(c.InRed(fmt.Sprintf("Failed to kill RCCService instance %d (pid %d): %v", i.port, pid, err)))
-		}
-	}
-
-	Log(c.InYellow(fmt.Sprintf("RCCService instance on port %d shut down", i.port)))
-}
-
-// idleShutdown closes an instance if it's a host instance with no active jobs left; the always-on render instance is never shut down this way
-func (p *pool) idleShutdown(instance *rccInstance) {
-	if instance == nil || instance.kind != "host" {
-		return
-	}
-
-	if instance.countJobs() > 0 {
-		return
-	}
-
-	Log(c.InYellow(fmt.Sprintf("Host instance on port %d has no active jobs, closing it...", instance.port)))
-	instance.kill()
-}
-
-// trackPid finds the pid of a detached instance, so it can be killed later. It reports whether the process appeared at all within the polling window.
-func (i *rccInstance) trackPid() bool {
-	for range 15 {
-		time.Sleep(1 * time.Second)
-
-		if pid, err := findPid(i.port); err != nil {
-			Log(c.InYellow(fmt.Sprintf("Pid lookup failed for instance %d: %v", i.port, err)))
-		} else if pid > 0 {
-			i.mu.Lock()
-
-			i.pid = pid
-
-			i.mu.Unlock()
-
-			return true
-		}
-	}
-
-	return false
-}
-
-// readAndCloseBody reads an HTTP response body, refusing one over limit bytes, and closes it
-func readAndCloseBody(body io.ReadCloser, limit int64) ([]byte, error) {
-	defer body.Close()
-
-	b, err := io.ReadAll(io.LimitReader(body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-
-	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("response is over %d bytes", limit)
-	}
-
-	return b, nil
-}
-
-// postSOAP sends a SOAP body to an instance and returns its response. On a fault the response is still returned, alongside an error wrapping errSOAPFault.
-func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
-	req, err := newSOAPRequest(port, action, body)
-	if err != nil {
-		return nil, err
-	}
-
-	res, err := p.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("send request to RCCService: %w", err)
-	}
-
-	response, err := readAndCloseBody(res.Body, maxSOAPResponseBytes)
-	if err != nil {
-		return nil, fmt.Errorf("read RCCService response: %w", err)
-	}
-
-	if strings.Contains(string(response), "SOAP-ENV:Fault") {
-		return response, fmt.Errorf("%w: %s", errSOAPFault, response)
-	}
-
-	return response, nil
-}
-
-// closeJobOn sends a CloseJob request to an instance, logging a refusal or failure. This RCC build only implements CloseJob (CloseJobEx doesn't exist on it)
-func (p *pool) closeJobOn(instance *rccInstance, id string) {
-	const method = "CloseJob"
-
-	body := strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id))
-
-	if response, err := p.postSOAP(instance.port, "http://roblox.com/"+method, body); errors.Is(err, errSOAPFault) {
-		Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
-	} else if err != nil {
-		Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
-	}
-}
-
-// CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
-func (p *pool) CloseJob(kind, id string) {
-	j := p.getJob(kind, id)
-	if j == nil {
-		return
-	}
-
-	j.closeOnce.Do(func() {
-		j.stopRenewing()
-
-		instance := p.instanceOf(j)
-		if instance != nil {
-			// the job's slot is freed below whether the close lands or not
-			p.closeJobOn(instance, id)
-
-			instance.mu.Lock()
-			delete(instance.jobs, id)
-			instance.mu.Unlock()
-		}
-
-		p.removeJob(j)
-		p.idleShutdown(instance)
-	})
 }
 
 // renewLoop keeps a hosting job's lease renewed while the pool holds it
@@ -649,46 +365,44 @@ func (p *pool) renewLoop(j *job) {
 	}
 }
 
-// spawnAlive checks whether an instance's process still exists, going by the tracked pid when available, or by its `-Console <port>` command line otherwise
-func spawnAlive(i *rccInstance) bool {
-	i.mu.Lock()
+// shutdown stops every RCC instance in the pool and prevents new ones from spawning
+func (p *pool) shutdown() {
+	p.shutdownOnce.Do(func() {
+		p.mu.Lock()
+		close(p.stop)
 
-	pid := i.pid
+		instances := slices.Clone(p.instances)
 
-	i.mu.Unlock()
+		p.mu.Unlock()
 
-	if pid > 0 {
-		out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/NH").Output()
-		if err != nil {
-			Log(c.InYellow(fmt.Sprintf("Liveness check failed for instance %d: %v", i.port, err)))
-			return true // unknown: don't kill a possibly-alive instance on a fluke
+		for _, instance := range instances {
+			instance.kill()
 		}
-
-		return strings.Contains(string(out), "RCCService.exe")
-	}
-
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `if (Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(i.port)+`') }) { Write-Output alive }`).Output()
-	if err != nil {
-		// if the check can't run, be conservative and let the instance live
-		Log(c.InYellow(fmt.Sprintf("Liveness check failed for instance %d: %v", i.port, err)))
-		return true
-	}
-
-	return strings.TrimSpace(string(out)) == "alive"
+	})
 }
 
-// spawnDetached launches an RCCService instance exactly like a manual start: a fully detached, separate console process. Liveness is polled instead of waiting on process handles
-func spawnDetached(i *rccInstance) error {
-	absExe, err := filepath.Abs(i.exe)
-	if err != nil {
-		return err
+// sleep waits for d unless the pool starts shutting down first; it reports false when interrupted
+func (p *pool) sleep(d time.Duration) bool {
+	timer := time.NewTimer(d)
+
+	defer timer.Stop()
+
+	select {
+	case <-p.stop:
+		return false
+	case <-timer.C:
+		return true
 	}
+}
 
-	cmd := childExec("cmd", "/C", "start", "RCCService "+strconv.Itoa(i.port), absExe, "-Console", strconv.Itoa(i.port))
-	cmd.Dir = filepath.Dir(absExe)
-
-	// returns once cmd.exe has launched RCC; RCC keeps running on its own
-	return cmd.Run()
+// stopped reports whether the pool has begun shutting down
+func (p *pool) stopped() bool {
+	select {
+	case <-p.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // run keeps an instance's process alive until the instance is told to die
@@ -704,6 +418,7 @@ func (p *pool) run(i *rccInstance) {
 		case modeDetached:
 			if err := spawnDetached(i); err != nil {
 				Log(c.InRed(fmt.Sprintf("Failed to spawn RCCService on port %d: %s", i.port, err.Error())))
+
 				if !p.sleep(10 * time.Second) {
 					return
 				}
@@ -716,9 +431,9 @@ func (p *pool) run(i *rccInstance) {
 				Log(c.InRed(fmt.Sprintf("RCCService did not start on port %d: no process running %s -Console %d appeared", i.port, i.exe, i.port)))
 			}
 
-			if p.stopped() {
+			// a kill while the pid was still unknown had no process to stop
+			if p.stopped() || !i.isAlive() {
 				i.kill()
-
 				return
 			}
 
@@ -739,10 +454,8 @@ func (p *pool) run(i *rccInstance) {
 			}
 
 			i.mu.Lock()
-
 			if !i.alive || p.stopped() {
 				i.mu.Unlock()
-
 				return
 			}
 
@@ -752,6 +465,7 @@ func (p *pool) run(i *rccInstance) {
 				Log(err.Error())
 			} else {
 				i.child = cmd
+
 				i.mu.Unlock()
 
 				if err := cmd.Wait(); err != nil {
@@ -762,10 +476,18 @@ func (p *pool) run(i *rccInstance) {
 
 		i.mu.Lock()
 
+		// only render instances restart themselves; a host instance that stopped is finished. It's marked dead along with losing its jobs, so it can't be given another one in between
+		if i.kind != "render" {
+			i.alive = false
+		}
+
 		alive := i.alive
 
 		// a restarted process has to open its SOAP port again before submits can reach it
 		i.started = false
+
+		// Windows may give the old pid to an unrelated process, which a later kill must not stop
+		i.pid = 0
 
 		// if the process stopped, all of its jobs died with it: free them up (renders can be re-requested by the Site, and hosts are culled by the gameserver trackers)
 		lost := make([]*job, 0, len(i.jobs))
@@ -783,17 +505,6 @@ func (p *pool) run(i *rccInstance) {
 		}
 
 		if !alive {
-			return
-		}
-
-		// only render instances restart themselves; a host instance that stopped is finished, so mark it dead and let the pool forget it
-		if i.kind != "render" {
-			i.mu.Lock()
-
-			i.alive = false
-
-			i.mu.Unlock()
-
 			return
 		}
 
@@ -831,10 +542,8 @@ func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 	}
 
 	p.mu.Lock()
-
 	if p.stopped() {
 		p.mu.Unlock()
-
 		return nil, errors.New("pool is shutting down")
 	}
 
@@ -855,22 +564,28 @@ func (p *pool) spawn(kind string, j *job) (*rccInstance, error) {
 	return instance, nil
 }
 
-// waitForRCC polls an instance's SOAP port until it responds
-func waitForRCC(port int) error {
+// waitForRCC polls an instance's SOAP port until it responds. It gives up early once the instance is dead, or has lost the job j (if there is one) in a crash
+func (p *pool) waitForRCC(i *rccInstance, j *job) error {
 	for start := time.Now(); time.Since(start) < rccStartTimeout; time.Sleep(100 * time.Millisecond) {
-		if res, err := rccProbeClient.Get(fmt.Sprintf("http://localhost:%d", port)); err == nil {
+		if !i.isAlive() || j != nil && p.getJob(j.kind, j.id) != j {
+			return fmt.Errorf("RCC instance on port %d stopped before it responded", i.port)
+		}
+
+		if res, err := rccProbeClient.Get(fmt.Sprintf("http://localhost:%d", i.port)); err == nil {
 			res.Body.Close()
 			return nil
 		}
 	}
 
-	return fmt.Errorf("RCC instance on port %d did not respond within %s", port, rccStartTimeout)
+	return fmt.Errorf("RCC instance on port %d did not respond within %s", i.port, rccStartTimeout)
 }
 
 // Submit adds a job to the pool, sends the SOAP request to an instance (spawning a new instance if they're all full), and starts lease renewal for host jobs
 func (p *pool) Submit(id, kind, soap string) error {
 	p.mu.Lock()
+
 	key := jobKey(kind, id)
+
 	if _, exists := p.jobs[key]; exists {
 		p.mu.Unlock()
 		return errors.New("job " + id + " already exists")
@@ -902,10 +617,13 @@ func (p *pool) Submit(id, kind, soap string) error {
 		j.stopRenewing()
 		p.removeJob(j)
 
+		// an empty host instance is closed rather than reused, so one which has hung can't fail every later start too
+		p.idleShutdown(instance)
+
 		return err
 	}
-
 	instance, ok := p.pickInstance(j)
+
 	if !ok {
 		Log(c.InBlue(fmt.Sprintf("All %s RCCService instances are full, spawning a new one...", kind)))
 
@@ -917,11 +635,6 @@ func (p *pool) Submit(id, kind, soap string) error {
 		}
 	}
 
-	// a close request for the same ID may have removed the job while an instance was found
-	if p.getJob(kind, id) != j {
-		return fail(errors.New("job " + id + " was closed before it started"))
-	}
-
 	instance.mu.Lock()
 
 	started := instance.started
@@ -929,7 +642,7 @@ func (p *pool) Submit(id, kind, soap string) error {
 	instance.mu.Unlock()
 
 	if !started {
-		if err := waitForRCC(instance.port); err != nil {
+		if err := p.waitForRCC(instance, j); err != nil {
 			return fail(err)
 		}
 
@@ -940,21 +653,42 @@ func (p *pool) Submit(id, kind, soap string) error {
 		instance.mu.Unlock()
 	}
 
-	// on a fault the job doesn't count as active, so fail undoes the submit
-	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
-	if err != nil {
-		return fail(err)
+	// a close request for the same id, or a crash, may have removed the job while its instance was found and started
+	if p.getJob(kind, id) != j {
+		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 
-	// BatchJobEx can deliver its terminal callback before the SOAP reply.
-	// Only an explicit close or a lost job needs orphan cleanup.
+	response, err := p.postSOAP(instance.port, "http://roblox.com/OpenJobEx", soap)
+
+	// BatchJobEx delivers the terminal callback before the SOAP reply, so a finished render has succeeded even if RCC then faults or its reply is lost
 	p.mu.Lock()
-	finished := j.renderFinished
+
 	active := p.jobs[key] == j
+	finished := j.renderFinished
+
 	p.mu.Unlock()
+
 	if finished {
+		if err != nil {
+			Log(c.InYellow(fmt.Sprintf("Render %s finished, but its RCCService request failed: %s", id, err.Error())))
+		}
+
 		return nil
 	}
+
+	// on a fault the job doesn't count as active, so fail undoes the submit
+	if err != nil {
+		err = fail(err)
+
+		// without a fault RCC may still have started the job, or be about to. Render jobs expire by themselves
+		if kind == "host" && !errors.Is(err, errSOAPFault) && instance.isAlive() {
+			p.closeJobOn(instance, id)
+		}
+
+		return err
+	}
+
+	// an explicit close or a lost job leaves an orphan to clean up
 	if !active {
 		p.closeJobOn(instance, id)
 		return fail(errors.New("job " + id + " was closed before it started"))
@@ -985,7 +719,7 @@ func (p *pool) start() error {
 
 	Log(c.InPurple("Waiting for RCCService to start..."))
 
-	if err := waitForRCC(instance.port); err != nil {
+	if err := p.waitForRCC(instance, nil); err != nil {
 		return err
 	}
 

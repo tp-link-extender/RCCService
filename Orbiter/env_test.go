@@ -9,8 +9,7 @@ import (
 
 func envHas(env []string, name string) bool {
 	for _, entry := range env {
-		key, _, _ := strings.Cut(entry, "=")
-		if key == name || runtime.GOOS == "windows" && strings.EqualFold(key, name) {
+		if key, _, _ := strings.Cut(entry, "="); key == name || runtime.GOOS == "windows" && strings.EqualFold(key, name) {
 			return true
 		}
 	}
@@ -20,8 +19,7 @@ func envHas(env []string, name string) bool {
 
 func envValue(env []string, name string) (string, bool) {
 	for _, entry := range env {
-		key, value, _ := strings.Cut(entry, "=")
-		if key == name || runtime.GOOS == "windows" && strings.EqualFold(key, name) {
+		if key, value, _ := strings.Cut(entry, "="); key == name || runtime.GOOS == "windows" && strings.EqualFold(key, name) {
 			return value, true
 		}
 	}
@@ -63,7 +61,6 @@ func TestChildExecUsesFilteredEnvironment(t *testing.T) {
 	t.Setenv("ORBITER_TEST_KEEP", "kept")
 
 	cmd := childExec("sh", "-c", `printf '%s\n%s' "$ORBITER_TEST_KEEP" "${ORBITER_KEY-unset}"`)
-
 	if envHas(cmd.Env, "ORBITER_KEY") {
 		t.Errorf("childExec carried ORBITER_KEY")
 	}

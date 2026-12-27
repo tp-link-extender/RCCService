@@ -74,6 +74,31 @@ func TestEncodeRenderUpdateRendering(t *testing.T) {
 	}
 }
 
+func TestPlaceRender(t *testing.T) {
+	var buf bytes.Buffer
+
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1280, 720))); err != nil {
+		t.Fatal(err)
+	}
+
+	callback := func(b []byte) []byte {
+		return []byte("CompletedPlace\n" + base64.StdEncoding.EncodeToString(b))
+	}
+	got, err := buildRenderUpdate(callback(buf.Bytes()))
+
+	if err != nil || !bytes.Equal(got, encodeRenderUpdate("Completed", buf.Bytes(), nil)) {
+		t.Fatalf("place frame changed or failed: %v", err)
+	}
+
+	if _, err := buildRenderUpdate(callback(buf.Bytes()[:50])); !errors.Is(err, errBadCallback) {
+		t.Fatal("accepted truncated PNG")
+	}
+
+	if got, err := buildRenderUpdate([]byte("Error")); err != nil || string(got) != "Error\n" {
+		t.Fatalf("failed render: %q %v", got, err)
+	}
+}
+
 func TestPostRenderUpdateContract(t *testing.T) {
 	var (
 		gotPath, gotType, gotAuth string
@@ -92,7 +117,7 @@ func TestPostRenderUpdateContract(t *testing.T) {
 
 	defer site.Close()
 
-	o := newOrbiter(config{
+	o := newOrbiter({
 		Key: "0123456789abcdef-long",
 		SiteURL: site.URL,
 	}, "v")
@@ -125,7 +150,7 @@ func TestPostRenderUpdateFailsOnNon200(t *testing.T) {
 
 	defer site.Close()
 
-	o := newOrbiter(config{
+	o := newOrbiter({
 		Key: "0123456789abcdef-long",
 		SiteURL: site.URL,
 	}, "v")
@@ -140,7 +165,7 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 
 	plain := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/ping/x", strings.NewReader(text))
-	got, err := readPingBody(plain, req)
+	got, err := readCallbackBody(plain, req, maxPingBytes)
 
 	if err != nil || string(got) != text {
 		t.Fatalf("plain = (%q, %v)", got, err)
@@ -154,7 +179,7 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 	zw.Close()
 
 	req = httptest.NewRequest(http.MethodPost, "/ping/x", &zipped)
-	got, err = readPingBody(httptest.NewRecorder(), req)
+	got, err = readCallbackBody(httptest.NewRecorder(), req, maxPingBytes)
 
 	if err != nil || string(got) != text {
 		t.Fatalf("gzipped = (%q, %v)", got, err)
@@ -162,9 +187,9 @@ func TestReadPingBodyPlainAndGzipped(t *testing.T) {
 }
 
 func TestReadPingBodyRejectsCorruptGzip(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader([]byte{0x1f, 0x8b, 'x'}))
+	req := httptest.NewRequest(http.MethodPost, "/ping/job1", bytes.NewReader({0x1f, 0x8b, 'x'}))
 
-	if _, err := readPingBody(httptest.NewRecorder(), req); !errors.Is(err, errBadCallback) {
+	if _, err := readCallbackBody(httptest.NewRecorder(), req, maxPingBytes); !errors.Is(err, errBadCallback) {
 		t.Errorf("corrupt gzipped ping error = %v, want a bad callback error", err)
 	}
 }
@@ -184,7 +209,7 @@ func TestReadPingBodyStopsGzipBombs(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/ping/x", &zipped)
 
-	if _, err := readPingBody(httptest.NewRecorder(), req); !errors.Is(err, errTooLarge) {
+	if _, err := readCallbackBody(httptest.NewRecorder(), req, maxPingBytes); !errors.Is(err, errTooLarge) {
 		t.Fatalf("err = %v, want errTooLarge", err)
 	}
 }
@@ -203,6 +228,36 @@ func TestRenderSOAPDoesNotRescanScript(t *testing.T) {
 	}
 }
 
+func TestRestorePingToken(t *testing.T) {
+	o := testOrbiter(t)
+	token, previous, _ := o.swapPingToken("k")
+
+	o.restorePingToken("k", token, previous)
+
+	if _, ok := o.pingTokens["k"]; ok {
+		t.Errorf("restoring a first token left it behind")
+	}
+
+	old, _ := o.issuePingToken("k")
+	token, previous, _ = o.swapPingToken("k")
+	newer, _ := o.issuePingToken("k")
+
+	// a newer run's token is never rolled back
+	o.restorePingToken("k", token, previous)
+
+	if !o.pingTokenMatches("k", newer) {
+		t.Errorf("restore rolled back a newer token")
+	}
+
+	token, previous, _ = o.swapPingToken("k")
+
+	o.restorePingToken("k", token, previous)
+
+	if !o.pingTokenMatches("k", newer) || o.pingTokenMatches("k", old) {
+		t.Errorf("restore did not hand back the previous token")
+	}
+}
+
 func TestXMLTextEscapes(t *testing.T) {
 	const want string = `a &lt; b &amp;&amp; c &gt; d`
 
@@ -215,7 +270,7 @@ func oversizedPNGHeader(width, height int) []byte {
 	var buf bytes.Buffer
 
 	buf.Write([]byte("\x89PNG\r\n\x1a\n"))
-	buf.Write([]byte{0, 0, 0, 13})
+	buf.Write({0, 0, 0, 13})
 	buf.WriteString("IHDR")
 
 	var data [13]byte
@@ -336,6 +391,106 @@ func serveBody(h http.Handler, method, path, bearer, body string) *httptest.Resp
 	return rec
 }
 
+func TestDuplicateRenderKeepsTheFirstRunsToken(t *testing.T) {
+	const script string = `print("http://127.0.0.1:64990/ping/job1")`
+
+	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		w.Write([]byte("ok"))
+	})
+	o := testOrbiter(t)
+	o.pool = pool
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusAccepted {
+		t.Fatalf("first render = %d, want 202", rec.Code)
+	}
+
+	o.pingMu.Lock()
+
+	first := o.pingTokens[renderPingKey("job1")]
+
+	o.pingMu.Unlock()
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("duplicate render = %d, want 500", rec.Code)
+	}
+
+	if !o.pingTokenMatches(renderPingKey("job1"), first) {
+		t.Errorf("a refused duplicate render replaced the running render's ping token")
+	}
+}
+
+// render scripts upload their result up to 3 times, so a failed report to the Site must leave the token usable
+func TestRenderCompletedCanBeRetriedAfterTheSiteFails(t *testing.T) {
+	var siteCalls atomic.Int32
+
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if siteCalls.Add(1) == 1 {
+			http.Error(w, "restarting", http.StatusBadGateway)
+		}
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+	token, _ := o.issuePingToken(renderPingKey("job1"))
+	body := "Completed\n" + pngB64(t, 8, 8)
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusInternalServerError {
+		t.Errorf("ping while the Site is down = %d, want 500", rec.Code)
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusOK {
+		t.Errorf("retried ping = %d, want 200", rec.Code)
+	}
+
+	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", body); rec.Code != http.StatusNotFound {
+		t.Errorf("ping after the result was reported = %d, want 404", rec.Code)
+	}
+}
+
+// RCC answers BatchJobEx only once the render script has finished, so the Completed ping always arrives while the submit is still waiting
+func TestRenderCompletedDuringSubmitIsAccepted(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	defer site.Close()
+
+	var closes, pingCode atomic.Int32
+
+	o := testOrbiter(t)
+	pngBody := pngB64(t, 8, 8)
+	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/CloseJob" {
+			closes.Add(1)
+			return
+		}
+
+		_, rest, _ := strings.Cut(call.body, "/ping/job1/")
+		token, _, _ := strings.Cut(rest, `"`)
+
+		pingCode.Store(int32(serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token, "", "Completed\n"+pngBody).Code))
+		w.Write([]byte("ok"))
+	})
+	o.pool = pool
+	o.cfg.SiteURL = site.URL
+
+	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, `print("http://127.0.0.1:64990/ping/job1")`); rec.Code != http.StatusAccepted {
+		t.Errorf("POST /render/job1 = %d, want 202; body: %s", rec.Code, rec.Body.String())
+	}
+
+	if code := pingCode.Load(); code != http.StatusOK {
+		t.Errorf("Completed ping = %d, want 200", code)
+	}
+
+	if n := closes.Load(); n != 0 {
+		t.Errorf("a finished render was closed %d times", n)
+	}
+
+	if pool.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
+		t.Errorf("the finished render kept its slot")
+	}
+}
+
 func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	var (
 		mu sync.Mutex
@@ -364,16 +519,9 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	o := testOrbiter(t)
 	o.pool = pool
 	o.cfg.SiteURL = site.URL
-	j := &job{
-		id: "job1",
-		kind: "render",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	pool.jobs[jobKey(j.kind, j.id)] = j
-	inst.jobs[j.id] = j
-
+	j := addTestJob(pool, inst, "render", "job1")
 	token1, _ := o.issuePingToken(renderPingKey("job1"))
+
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job1/"+token1, "", "Rendering"); rec.Code != http.StatusOK {
 		t.Fatalf("POST /ping/job1 = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
@@ -400,16 +548,10 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	}
 
 	// a bad callback is refused before the Site is told
-	j2 := &job{
-		id: "job2",
-		kind: "render",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	pool.jobs[jobKey(j2.kind, j2.id)] = j2
-	inst.jobs[j2.id] = j2
+	addTestJob(pool, inst, "render", "job2")
 
 	token2, _ := o.issuePingToken(renderPingKey("job2"))
+
 	if rec := serveBody(o.loopbackMux(), http.MethodPost, "/ping/job2/"+token2, "", "Exploded"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad callback ping = %d, want 400", rec.Code)
 	}
@@ -483,80 +625,5 @@ func TestRenderStartRouteSubmitsToRCC(t *testing.T) {
 
 	if pool.getJob("render", "job1") == nil {
 		t.Errorf("the render job was not registered with the pool")
-	}
-}
-
-func TestDuplicateRenderKeepsTheFirstRunsToken(t *testing.T) {
-	pool, _ := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-		w.Write([]byte("ok"))
-	})
-	o := testOrbiter(t)
-	o.pool = pool
-
-	script := `print("http://127.0.0.1:64990/ping/job1")`
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusAccepted {
-		t.Fatalf("first render = %d, want 202", rec.Code)
-	}
-
-	o.pingMu.Lock()
-	first := o.pingTokens[renderPingKey("job1")]
-	o.pingMu.Unlock()
-
-	if rec := serveBody(o.privateMux(), http.MethodPost, "/render/job1", testKey, script); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("duplicate render = %d, want 500", rec.Code)
-	}
-
-	if !o.pingTokenMatches(renderPingKey("job1"), first) {
-		t.Errorf("a refused duplicate render replaced the running render's ping token")
-	}
-}
-
-func TestRestorePingToken(t *testing.T) {
-	o := testOrbiter(t)
-
-	token, previous, _ := o.swapPingToken("k")
-	o.restorePingToken("k", token, previous)
-
-	if _, ok := o.pingTokens["k"]; ok {
-		t.Errorf("restoring a first token left it behind")
-	}
-
-	old, _ := o.issuePingToken("k")
-	token, previous, _ = o.swapPingToken("k")
-	newer, _ := o.issuePingToken("k")
-
-	// a newer run's token is never rolled back
-	o.restorePingToken("k", token, previous)
-
-	if !o.pingTokenMatches("k", newer) {
-		t.Errorf("restore rolled back a newer token")
-	}
-
-	token, previous, _ = o.swapPingToken("k")
-	o.restorePingToken("k", token, previous)
-
-	if !o.pingTokenMatches("k", newer) || o.pingTokenMatches("k", old) {
-		t.Errorf("restore did not hand back the previous token")
-	}
-}
-
-func TestPlaceRender(t *testing.T) {
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1280, 720))); err != nil {
-		t.Fatal(err)
-	}
-	callback := func(b []byte) []byte {
-		return []byte("CompletedPlace\n" + base64.StdEncoding.EncodeToString(b))
-	}
-	got, err := buildRenderUpdate(callback(buf.Bytes()))
-	if err != nil || !bytes.Equal(got, encodeRenderUpdate("Completed", buf.Bytes(), nil)) {
-		t.Fatalf("place frame changed or failed: %v", err)
-	}
-	if _, err := buildRenderUpdate(callback(buf.Bytes()[:50])); !errors.Is(err, errBadCallback) {
-		t.Fatal("accepted truncated PNG")
-	}
-	if got, err := buildRenderUpdate([]byte("Error")); err != nil || string(got) != "Error\n" {
-		t.Fatalf("failed render: %q %v", got, err)
 	}
 }

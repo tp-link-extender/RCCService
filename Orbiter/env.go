@@ -13,9 +13,7 @@ func childEnv() []string {
 	filtered := make([]string, 0, len(env))
 
 	for _, entry := range env {
-		name, _, _ := strings.Cut(entry, "=")
-
-		if name == "ORBITER_KEY" || runtime.GOOS == "windows" && strings.EqualFold(name, "ORBITER_KEY") {
+		if name, _, _ := strings.Cut(entry, "="); name == "ORBITER_KEY" || runtime.GOOS == "windows" && strings.EqualFold(name, "ORBITER_KEY") {
 			continue
 		}
 

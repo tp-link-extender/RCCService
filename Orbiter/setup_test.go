@@ -18,20 +18,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
-
-func testSetupPlatform() string {
-	if runtime.GOOS == "windows" {
-		return "win-x64"
-	}
-
-	return "linux-x64"
-}
 
 func TestCheckVersion(t *testing.T) {
 	good := []string{"1", "1.2.3", "version-2013", "a_b-c.d"}
@@ -79,7 +70,7 @@ func TestExtractVersionEntries(t *testing.T) {
 
 	// an explicit directory entry is created alongside the file inside it
 	dir := t.TempDir()
-	archive := build(t, []tar.Header{
+	archive := build(t, {
 		{
 			Name: "content/",
 			Typeflag: tar.TypeDir,
@@ -102,7 +93,7 @@ func TestExtractVersionEntries(t *testing.T) {
 	}
 
 	// a symlink entry is refused rather than created
-	archive = build(t, []tar.Header{
+	archive = build(t, {
 		{
 			Name: "link",
 			Typeflag: tar.TypeSymlink,
@@ -125,14 +116,15 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 		t.Helper()
 
 		var buf bytes.Buffer
+
 		tw := tar.NewWriter(&buf)
 
 		for _, name := range names {
-			if err := tw.WriteHeader(&tar.Header{
-				Name: name,
+			if err := tw.WriteHeader({
 				Typeflag: tar.TypeReg,
-				Mode: 0o644,
+				Name: name,
 				Size: 4,
+				Mode: 0o644,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -149,8 +141,8 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 		return &buf
 	}
 
-	if err := extractVersionLimited(build(t, "file.txt"), t.TempDir(), 100, 10); err == nil || !strings.Contains(err.Error(), "exceeds 100 bytes") {
-		t.Errorf("byte-limited extraction = %v, want an exceeded bytes error", err)
+	if err := extractVersionLimited(build(t, "file.txt"), t.TempDir(), 100, 10); !errors.Is(err, errExtractTooLarge) {
+		t.Errorf("byte-limited extraction = %v, want errExtractTooLarge", err)
 	}
 
 	if err := extractVersionLimited(build(t, "a", "b", "c"), t.TempDir(), 4096, 2); err == nil || !strings.Contains(err.Error(), "more than 2 entries") {
@@ -162,100 +154,49 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 	}
 }
 
-func TestInstallSetupRejectsANonNameVersion(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	// no request should be made, so the URL doesn't matter
-	if err := InstallSetup("127.0.0.1:1", "../../escape"); err == nil {
-		t.Fatal("an escaping version was accepted")
+func TestLimitReaderReportsItsError(t *testing.T) {
+	l := &limitReader{
+		r: strings.NewReader("abcdef"),
+		remaining: 3,
+		err: errSetupDownloadTooLarge,
 	}
 
-	if _, err := os.Stat("../escape"); !os.IsNotExist(err) {
-		t.Errorf("a directory was created outside Versions")
-	}
-}
-
-func TestLoadFromSetupRejectsBadVersionReplies(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "down", http.StatusInternalServerError)
-	}))
-
-	defer down.Close()
-
-	if _, err := LoadFromSetup(down.URL); err == nil || !strings.Contains(err.Error(), "get manifest from setup") {
-		t.Errorf("LoadFromSetup against a failing setup domain = %v, want a get-manifest error", err)
-	}
-
-	key := useTestSetupKey(t)
-	manifest := signSetupPayload(t, key, setupPayload{
-		Algorithm: "sha3-256",
-		Years: map[string]map[string]setupYear{
-			"2013": {
-				testSetupPlatform(): {Version: "../evil", Size: 10, Hash: strings.Repeat("a", 64)},
-			},
-		},
-	})
-
-	escaping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/manifest.json" {
-			http.NotFound(w, r)
-			return
-		}
-
-		w.Write(manifest)
-	}))
-
-	defer escaping.Close()
-
-	if _, err := LoadFromSetup(escaping.URL); err == nil || !strings.Contains(err.Error(), "invalid client version") {
-		t.Errorf("LoadFromSetup accepted an escaping version name: %v", err)
-	}
-
-	if _, err := os.Stat("Versions"); !os.IsNotExist(err) {
-		t.Errorf("a rejected version still created the Versions directory")
+	if _, err := io.ReadAll(l); !errors.Is(err, errSetupDownloadTooLarge) {
+		t.Errorf("limitReader error = %v, want errSetupDownloadTooLarge", err)
 	}
 }
 
-func TestLoadFromSetupRejectsMissingPlatform(t *testing.T) {
+func TestLoadFromSetupRejectsOversizedManifest(t *testing.T) {
 	t.Chdir(t.TempDir())
-	key := useTestSetupKey(t)
-	platforms := map[string]setupYear{
-		"win-x64": setupYearForArchive("1.2.3", []byte("archive")),
-		"linux-x64": setupYearForArchive("1.2.3", []byte("archive")),
-	}
-	delete(platforms, testSetupPlatform())
-	manifest := signSetupPayload(t, key, setupPayload{
-		Algorithm: "sha3-256",
-		Years: map[string]map[string]setupYear{"2013": platforms},
-	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/manifest.json" {
-			t.Errorf("unexpected archive request %s", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
 
-		w.Write(manifest)
+		w.Write(bytes.Repeat([]byte("a"), maxManifestBytes+1))
 	}))
+
 	defer srv.Close()
 
-	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "2013/"+testSetupPlatform()) {
-		t.Errorf("LoadFromSetup with a missing platform = %v, want a platform-specific error", err)
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "manifest response exceeds") {
+		t.Errorf("LoadFromSetup accepted an oversized manifest: %v", err)
+	}
+
+	if _, err := os.Stat("Versions"); !os.IsNotExist(err) {
+		t.Errorf("an oversized manifest still created the Versions directory")
 	}
 }
 
 func TestSetupURL(t *testing.T) {
 	for domain, want := range map[string]string{
 		"example.com": "https://example.com",
-		"http://localhost:63488": "http://localhost:63488",
 		"http://127.0.0.1:63488": "http://127.0.0.1:63488",
+		"http://localhost:63488": "http://localhost:63488",
 		"https://setup.example.com": "https://setup.example.com",
 	} {
-		got, err := setupURL(domain)
-		if err != nil || got != want {
+		if got, err := setupURL(domain); err != nil || got != want {
 			t.Errorf("setupURL(%q) = (%q, %v), want (%q, nil)", domain, got, err, want)
 		}
 	}
@@ -286,21 +227,40 @@ func TestVersionInstalledAcceptsAnOldInstall(t *testing.T) {
 	}
 }
 
-func useTestSetupKey(t *testing.T) *ecdsa.PrivateKey {
+func assertNoSetupLeftovers(t *testing.T) {
 	t.Helper()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if versionInstalled("1.2.3") {
+		t.Error("a tampered archive was installed")
+	}
+
+	matches, err := filepath.Glob(filepath.Join("Versions", ".setup-archive-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	old := setupPublicKey
-	setupPublicKey = &key.PublicKey
-	t.Cleanup(func() {
-		setupPublicKey = old
-	})
+	if len(matches) != 0 {
+		t.Errorf("temporary archive files left behind: %v", matches)
+	}
 
-	return key
+	matches, err = filepath.Glob(filepath.Join("Versions", "version-1.2.3.tmp-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(matches) != 0 {
+		t.Errorf("temporary version directories left behind: %v", matches)
+	}
+}
+
+func setupYearForArchive(version string, archive []byte) setupYear {
+	sum := sha3.Sum256(archive)
+
+	return {
+		Version: version,
+		Size: int64(len(archive)),
+		Hash: hex.EncodeToString(sum[:]),
+	}
 }
 
 func signSetupPayload(t *testing.T, key *ecdsa.PrivateKey, payload setupPayload) []byte {
@@ -329,56 +289,6 @@ func signSetupPayload(t *testing.T, key *ecdsa.PrivateKey, payload setupPayload)
 	return data
 }
 
-func setupYearForArchive(version string, archive []byte) setupYear {
-	sum := sha3.Sum256(archive)
-
-	return setupYear{
-		Version: version,
-		Size: int64(len(archive)),
-		Hash: hex.EncodeToString(sum[:]),
-	}
-}
-
-func signedManifestFor(t *testing.T, key *ecdsa.PrivateKey, version string, archive []byte) []byte {
-	t.Helper()
-
-	platforms := map[string]setupYear{
-		"win-x64": setupYearForArchive("other-platform", []byte("Windows archive")),
-		"linux-x64": setupYearForArchive("other-platform", []byte("Linux archive")),
-	}
-	platforms[testSetupPlatform()] = setupYearForArchive(version, archive)
-
-	return signSetupPayload(t, key, setupPayload{
-		Algorithm: "sha3-256",
-		Years: map[string]map[string]setupYear{
-			"2013": platforms,
-		},
-	})
-}
-
-// setupServer serves a signed manifest and a platform-specific archive, like the setup domain
-func setupServer(t *testing.T, archive []byte) *httptest.Server {
-	t.Helper()
-
-	key := useTestSetupKey(t)
-	manifest := signedManifestFor(t, key, "1.2.3", archive)
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/manifest.json":
-			w.Write(manifest)
-		case "/2013/" + testSetupPlatform() + "/1.2.3":
-			w.Write(archive)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-
-	t.Cleanup(srv.Close)
-
-	return srv
-}
-
 // tarGz builds a gzipped tar of files, and any parent directories
 func tarGz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
@@ -389,7 +299,7 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 	tw := tar.NewWriter(gz)
 
 	for name, body := range files {
-		if err := tw.WriteHeader(&tar.Header{
+		if err := tw.WriteHeader({
 			Name: name,
 			Mode: 0o644,
 			Size: int64(len(body)),
@@ -413,60 +323,75 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-func TestInstallSetupExtractsAndMarks(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary", "content/fonts.txt": "font"}))
-
-	if err := InstallSetup(srv.URL, "1.2.3"); err != nil {
-		t.Fatal(err)
+// testArchivePath is where the setup domain serves the 1.2.3 test archive for this platform
+func testArchivePath() string {
+	platform, err := setupPlatformKey()
+	if err != nil {
+		panic(err)
 	}
 
-	body, err := os.ReadFile(filepath.Join("Versions", "version-1.2.3", "content", "fonts.txt"))
+	return "/2013/" + platform + "/1.2.3"
+}
+
+// serveSetup serves a manifest at /manifest.json, and an archive (if there is one) at /2013/<platform>/<version>
+func serveSetup(t *testing.T, manifest, archive []byte) *httptest.Server {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/manifest.json":
+			w.Write(manifest)
+		case archive != nil && r.URL.Path == testArchivePath():
+			w.Write(archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+// testYears puts one 2013 entry under this platform's key, as the setup manifest does
+func testYears(entry setupYear) map[string]map[string]setupYear {
+	platform, err := setupPlatformKey()
+	if err != nil {
+		panic(err)
+	}
+
+	return {
+		"2013": {
+			platform: entry,
+		},
+	}
+}
+
+func signedManifestFor(t *testing.T, key *ecdsa.PrivateKey, version string, archive []byte) []byte {
+	t.Helper()
+
+	return signSetupPayload(t, key, {
+		Algorithm: "sha3-256",
+		Years: testYears(setupYearForArchive(version, archive)),
+	})
+}
+
+func useTestSetupKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if string(body) != "font" {
-		t.Errorf("extracted file = %q", body)
-	}
+	old := setupPublicKey
+	setupPublicKey = &key.PublicKey
 
-	if !versionInstalled("1.2.3") {
-		t.Errorf("a finished install was not marked as installed")
-	}
+	t.Cleanup(func() {
+		setupPublicKey = old
+	})
 
-	// a finished install is left alone
-	if err := InstallSetup(srv.URL, "1.2.3"); err == nil {
-		t.Errorf("reinstalling a finished version succeeded")
-	}
-}
-
-func TestInstallSetupReplacesAnUnfinishedVersion(t *testing.T) {
-	t.Chdir(t.TempDir())
-
-	stale := filepath.Join("Versions", "version-1.2.3")
-
-	if err := os.MkdirAll(stale, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(stale, "stale"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"}))
-
-	if err := InstallSetup(srv.URL, "1.2.3"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := os.Stat(filepath.Join(stale, "stale")); !os.IsNotExist(err) {
-		t.Errorf("the unfinished install was not replaced")
-	}
-
-	if !versionInstalled("1.2.3") {
-		t.Errorf("the replaced version was not marked as installed")
-	}
+	return key
 }
 
 func TestLoadFromSetupDownloadsOnce(t *testing.T) {
@@ -482,7 +407,7 @@ func TestLoadFromSetupDownloadsOnce(t *testing.T) {
 		switch r.URL.Path {
 		case "/manifest.json":
 			w.Write(manifest)
-		case "/2013/" + testSetupPlatform() + "/1.2.3":
+		case testArchivePath():
 			downloads.Add(1)
 			w.Write(archive)
 		default:
@@ -515,37 +440,36 @@ func TestLoadFromSetupDownloadsOnce(t *testing.T) {
 	}
 }
 
-func TestInstallSetupRejectsOversizedDownload(t *testing.T) {
+func TestLoadFromSetupRejectsBadVersionReplies(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	key := useTestSetupKey(t)
-	manifest := signedManifestFor(t, key, "1.2.3", []byte("archive"))
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/manifest.json" {
-			w.Write(manifest)
-			return
-		}
-
-		w.Header().Set("Content-Length", strconv.FormatInt(maxSetupDownloadBytes+1, 10))
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
 	}))
 
-	defer srv.Close()
+	defer down.Close()
 
-	if err := InstallSetup(srv.URL, "1.2.3"); err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Errorf("oversized setup download error = %v, want an exceeds error", err)
-	}
-}
-
-func TestLimitReaderReportsItsError(t *testing.T) {
-	l := &limitReader{
-		r: strings.NewReader("abcdef"),
-		remaining: 3,
-		err: errSetupDownloadTooLarge,
+	if _, err := LoadFromSetup(down.URL); err == nil || !strings.Contains(err.Error(), "get manifest from setup") {
+		t.Errorf("LoadFromSetup against a failing setup domain = %v, want a get-manifest error", err)
 	}
 
-	if _, err := io.ReadAll(l); !errors.Is(err, errSetupDownloadTooLarge) {
-		t.Errorf("limitReader error = %v, want errSetupDownloadTooLarge", err)
+	key := useTestSetupKey(t)
+	manifest := signSetupPayload(t, key, {
+		Algorithm: "sha3-256",
+		Years: testYears({
+			Version: "../evil",
+			Size: 10,
+			Hash: strings.Repeat("a", 64),
+		}),
+	})
+	escaping := serveSetup(t, manifest, nil)
+
+	if _, err := LoadFromSetup(escaping.URL); err == nil || !strings.Contains(err.Error(), "invalid client version") {
+		t.Errorf("LoadFromSetup accepted an escaping version name: %v", err)
+	}
+
+	if _, err := os.Stat("Versions"); !os.IsNotExist(err) {
+		t.Errorf("a rejected version still created the Versions directory")
 	}
 }
 
@@ -557,6 +481,7 @@ func TestLoadFromSetupRejectsInvalidSignature(t *testing.T) {
 	manifest := signedManifestFor(t, key, "1.2.3", archive)
 
 	var outer setupManifest
+
 	if err := json.Unmarshal(manifest, &outer); err != nil {
 		t.Fatal(err)
 	}
@@ -599,35 +524,24 @@ func TestLoadFromSetupRejectsInvalidSignature(t *testing.T) {
 	}
 }
 
-func TestLoadFromSetupRejectsWrongAlgorithm(t *testing.T) {
+func TestLoadFromSetupRejectsOversizedDownload(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	key := useTestSetupKey(t)
-	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
-	manifest := signSetupPayload(t, key, setupPayload{
-		Algorithm: "sha256",
-		Years: map[string]map[string]setupYear{
-			"2013": {testSetupPlatform(): setupYearForArchive("1.2.3", archive)},
-		},
-	})
-
+	manifest := signedManifestFor(t, key, "1.2.3", []byte("archive"))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/manifest.json" {
-			http.NotFound(w, r)
+		if r.URL.Path == "/manifest.json" {
+			w.Write(manifest)
 			return
 		}
 
-		w.Write(manifest)
+		w.Header().Set("Content-Length", strconv.FormatInt(maxSetupDownloadBytes+1, 10))
 	}))
 
 	defer srv.Close()
 
-	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "algorithm") {
-		t.Errorf("LoadFromSetup accepted the wrong algorithm: %v", err)
-	}
-
-	if _, err := os.Stat("Versions"); !os.IsNotExist(err) {
-		t.Errorf("a bad manifest still created the Versions directory")
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Errorf("oversized setup download error = %v, want an exceeds error", err)
 	}
 }
 
@@ -638,22 +552,9 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 		key := useTestSetupKey(t)
 		archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
 		manifest := signedManifestFor(t, key, "1.2.3", archive)
-
 		tampered := append([]byte(nil), archive...)
 		tampered[len(tampered)/2] ^= 0xff
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/manifest.json":
-				w.Write(manifest)
-			case "/2013/" + testSetupPlatform() + "/1.2.3":
-				w.Write(tampered)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-
-		defer srv.Close()
+		srv := serveSetup(t, manifest, tampered)
 
 		if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "hash") {
 			t.Errorf("LoadFromSetup accepted a hash mismatch: %v", err)
@@ -661,7 +562,6 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 
 		assertNoSetupLeftovers(t)
 	})
-
 	t.Run("size mismatch", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
@@ -669,26 +569,11 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 		archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
 		entry := setupYearForArchive("1.2.3", archive)
 		entry.Size++
-
-		manifest := signSetupPayload(t, key, setupPayload{
+		manifest := signSetupPayload(t, key, {
 			Algorithm: "sha3-256",
-			Years: map[string]map[string]setupYear{
-				"2013": {testSetupPlatform(): entry},
-			},
+			Years: testYears(entry),
 		})
-
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/manifest.json":
-				w.Write(manifest)
-			case "/2013/" + testSetupPlatform() + "/1.2.3":
-				w.Write(archive)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-
-		defer srv.Close()
+		srv := serveSetup(t, manifest, archive)
 
 		if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "size") {
 			t.Errorf("LoadFromSetup accepted a size mismatch: %v", err)
@@ -698,51 +583,101 @@ func TestLoadFromSetupRejectsTamperedArchive(t *testing.T) {
 	})
 }
 
-func assertNoSetupLeftovers(t *testing.T) {
-	t.Helper()
-
-	if versionInstalled("1.2.3") {
-		t.Error("a tampered archive was installed")
-	}
-
-	matches, err := filepath.Glob(filepath.Join("Versions", ".setup-archive-*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(matches) != 0 {
-		t.Errorf("temporary archive files left behind: %v", matches)
-	}
-
-	matches, err = filepath.Glob(filepath.Join("Versions", "version-1.2.3.tmp-*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(matches) != 0 {
-		t.Errorf("temporary version directories left behind: %v", matches)
-	}
-}
-
-func TestLoadFromSetupRejectsOversizedManifest(t *testing.T) {
+func TestLoadFromSetupRejectsWrongAlgorithm(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/manifest.json" {
-			http.NotFound(w, r)
-			return
-		}
+	key := useTestSetupKey(t)
+	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
+	manifest := signSetupPayload(t, key, {
+		Algorithm: "sha256",
+		Years: testYears(setupYearForArchive("1.2.3", archive)),
+	})
+	srv := serveSetup(t, manifest, nil)
 
-		w.Write(bytes.Repeat([]byte("a"), maxManifestBytes+1))
-	}))
-
-	defer srv.Close()
-
-	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "manifest response exceeds") {
-		t.Errorf("LoadFromSetup accepted an oversized manifest: %v", err)
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "algorithm") {
+		t.Errorf("LoadFromSetup accepted the wrong algorithm: %v", err)
 	}
 
 	if _, err := os.Stat("Versions"); !os.IsNotExist(err) {
-		t.Errorf("an oversized manifest still created the Versions directory")
+		t.Errorf("a bad manifest still created the Versions directory")
+	}
+}
+
+func TestLoadFromSetupRequiresThisPlatformsEntry(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	key := useTestSetupKey(t)
+	archive := tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"})
+	manifest := signSetupPayload(t, key, {
+		Algorithm: "sha3-256",
+		Years: {
+			"2013": {
+				"other-platform": setupYearForArchive("1.2.3", archive),
+			},
+		},
+	})
+	srv := serveSetup(t, manifest, nil)
+
+	if _, err := LoadFromSetup(srv.URL); err == nil || !strings.Contains(err.Error(), "has no 2013 entry") {
+		t.Errorf("LoadFromSetup accepted a manifest without this platform's entry: %v", err)
+	}
+
+	assertNoSetupLeftovers(t)
+}
+
+// setupServer serves a signed manifest for an archive, like the setup domain
+func setupServer(t *testing.T, archive []byte) *httptest.Server {
+	t.Helper()
+	return serveSetup(t, signedManifestFor(t, useTestSetupKey(t), "1.2.3", archive), archive)
+}
+
+func TestLoadFromSetupExtractsAndMarks(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary", "content/fonts.txt": "font"}))
+
+	if _, err := LoadFromSetup(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := os.ReadFile(filepath.Join("Versions", "version-1.2.3", "content", "fonts.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(body) != "font" {
+		t.Errorf("extracted file = %q", body)
+	}
+
+	if !versionInstalled("1.2.3") {
+		t.Errorf("a finished install was not marked as installed")
+	}
+}
+
+func TestLoadFromSetupReplacesAnUnfinishedVersion(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	stale := filepath.Join("Versions", "version-1.2.3")
+
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(stale, "stale"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := setupServer(t, tarGz(t, map[string]string{"MercuryStudioBeta.exe": "binary"}))
+
+	if _, err := LoadFromSetup(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(stale, "stale")); !os.IsNotExist(err) {
+		t.Errorf("the unfinished install was not replaced")
+	}
+
+	if !versionInstalled("1.2.3") {
+		t.Errorf("the replaced version was not marked as installed")
 	}
 }

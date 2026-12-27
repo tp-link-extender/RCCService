@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -128,24 +129,28 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 	status := data[0]
 
 	switch status {
-	case "Rendering", "Error":
+	case "Error", "Rendering":
 		return encodeRenderUpdate(status, nil, nil), nil
 	case "CompletedPlace":
 		// RCC already rendered at the target resolution. Keep the whole camera frame.
 		if len(data) != 2 {
 			return nil, fmt.Errorf("%w: expected one place image", errBadCallback)
 		}
+
 		body, err := base64.StdEncoding.DecodeString(data[1])
 		if err != nil {
 			return nil, fmt.Errorf("%w: invalid place image encoding", errBadCallback)
 		}
+
 		cfg, err := png.DecodeConfig(bytes.NewReader(body))
 		if err != nil || cfg.Width != 1280 || cfg.Height != 720 {
 			return nil, fmt.Errorf("%w: expected a 1280x720 PNG", errBadCallback)
 		}
+
 		if _, err := png.Decode(bytes.NewReader(body)); err != nil {
 			return nil, fmt.Errorf("%w: incomplete place image", errBadCallback)
 		}
+
 		return encodeRenderUpdate("Completed", body, nil), nil
 	case "Completed":
 		if len(data) < 2 {
@@ -171,15 +176,7 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 
 // postRenderUpdate reports a render's progress to the Site's render update route
 func (o *orbiter) postRenderUpdate(id string, payload []byte) error {
-	req, err := http.NewRequest(http.MethodPost, o.cfg.SiteURL+"/api/render/update/"+id, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Authorization", "Bearer "+o.cfg.Key)
-
-	res, err := o.site.Do(req)
+	res, err := o.siteRequest(context.Background(), http.MethodPost, "/api/render/update/"+id, bytes.NewReader(payload), "Content-Type", "application/octet-stream")
 	if err != nil {
 		return err
 	}
@@ -195,9 +192,9 @@ func (o *orbiter) postRenderUpdate(id string, payload []byte) error {
 	return nil
 }
 
-// readPingBody reads a callback body, gunzipping it when it's gzipped
-func readPingBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	readBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPingBytes))
+// readCallbackBody reads a body RCC sent of at most limit bytes, gunzipping it when it's gzipped, as RCC does to bigger ones
+func readCallbackBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	readBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return nil, errTooLarge
@@ -217,12 +214,12 @@ func readPingBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	}
 
 	// limited after unzipping too, so a small gzip bomb can't expand without bound
-	readBody, err = io.ReadAll(io.LimitReader(reader, maxPingBytes+1))
+	readBody, err = io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: read gzipped body: %w", errBadCallback, err)
 	}
 
-	if len(readBody) > maxPingBytes {
+	if int64(len(readBody)) > limit {
 		return nil, errTooLarge
 	}
 
@@ -236,7 +233,7 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	raw, err := readPingBody(w, r)
+	raw, err := readCallbackBody(w, r, maxPingBytes)
 	if errors.Is(err, errTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
@@ -262,17 +259,17 @@ func (o *orbiter) renderPingRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// a render keeps its slot and its token while it's still in progress; drop the token first, so a submit that notices the freed slot can't restore it
-	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
-		o.dropPingToken(renderPingKey(id), r.PathValue("token"))
-		o.pool.freeRenderSlot(id)
-	}
-
 	if err := o.postRenderUpdate(id, payload); err != nil {
 		Log(c.InRed("Failed to send render " + id + " to the Site: " + err.Error()))
 		writeError(w, http.StatusInternalServerError, "failed to report render to the Site: "+err.Error())
 
 		return
+	}
+
+	// a render keeps its slot and its token while it's still in progress, or while its result hasn't reached the Site, as the script retries a failed upload. Drop the token first, so a submit that notices the freed slot can't restore it
+	if !bytes.HasPrefix(payload, []byte("Rendering\n")) {
+		o.dropPingToken(renderPingKey(id), r.PathValue("token"))
+		o.pool.freeRenderSlot(id)
 	}
 
 	Log(c.InGreen("Render " + id + " reported to the Site"))
@@ -284,6 +281,11 @@ func renderPingURL(id string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/ping/%s", loopbackPort, id)
 }
 
+// renderSOAP is the BatchJobEx request for a render. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
+func renderSOAP(id, script string) string {
+	return strings.NewReplacer("_TASK_ID", xmlText.Replace(id), "_RENDER_SCRIPT", xmlText.Replace(script)).Replace(renderTemplate)
+}
+
 // withRenderPingToken adds token to the render script's callback URL. The Site writes the URL as a double-quoted Lua string, and its escaping leaves every character of the URL as written, so it appears literally. A script without the URL could never report back, so it's refused
 func withRenderPingToken(script, id, token string) (string, bool) {
 	// matched with its closing quote, so /ping/1 doesn't also match /ping/12
@@ -293,11 +295,6 @@ func withRenderPingToken(script, id, token string) (string, bool) {
 	}
 
 	return strings.ReplaceAll(script, quoted, renderPingURL(id)+"/"+token+`"`), true
-}
-
-// renderSOAP is the BatchJobEx request for a render. The single-pass replacer fills every placeholder at once, so placeholder-like text inside the script is never rewritten.
-func renderSOAP(id, script string) string {
-	return strings.NewReplacer("_TASK_ID", xmlText.Replace(id), "_RENDER_SCRIPT", xmlText.Replace(script)).Replace(renderTemplate)
 }
 
 // renderStartRoute starts a render from the Site. The body is the render loadscript, already carrying its PING_URL (the loopback callback)
@@ -349,6 +346,5 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 	time.AfterFunc(renderSlotTimeout, func() {
 		o.dropPingToken(pingKey, pingToken)
 	})
-
 	w.WriteHeader(http.StatusAccepted)
 }

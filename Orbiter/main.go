@@ -17,14 +17,6 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// certLogger is certmagic's logger, with timestamps in Log's format instead of certmagic's default epoch-float encoding, which is how its lines otherwise stand out from every other Orbiter line
-func certLogger(w io.Writer) *zap.Logger {
-	encConfig := zap.NewProductionEncoderConfig()
-	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout(logTimeFormat)
-
-	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
-}
-
 const (
 	// httpIdleTimeout closes idle keep-alive connections that aren't carrying a status stream
 	httpIdleTimeout = 60 * time.Second
@@ -33,9 +25,17 @@ const (
 	maxHTTPHeaderBytes = 64 << 10
 )
 
+// certLogger is certmagic's logger, with timestamps in Log's format instead of certmagic's default epoch-float encoding, which is how its lines otherwise stand out from every other Orbiter line
+func certLogger(w io.Writer) *zap.Logger {
+	encConfig := zap.NewProductionEncoderConfig()
+	encConfig.EncodeTime = zapcore.TimeEncoderOfLayout(logTimeFormat)
+
+	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(encConfig), zapcore.AddSync(w), zap.InfoLevel))
+}
+
 // newHTTPServer wraps a handler with a header deadline, idle timeout and header size cap, so a slow or idle client can't hold a connection open forever. There's no read body or write deadline, as large pings/render scripts can be slow to arrive and status streams stay open for as long as a server is starting
 func newHTTPServer(h http.Handler) *http.Server {
-	return &http.Server{
+	return {
 		Handler: h,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: httpIdleTimeout,
@@ -47,6 +47,7 @@ func newHTTPServer(h http.Handler) *http.Server {
 func servePublic(o *orbiter, cfg config) {
 	if cfg.Dev {
 		Log(c.InCyan("~ Public status server is up on " + publicAddr + " ~"))
+
 		srv := newHTTPServer(o.publicMux())
 		srv.Addr = publicAddr
 
@@ -60,7 +61,7 @@ func servePublic(o *orbiter, cfg config) {
 	gsDomain := "gs." + cfg.Domain
 	certmagic.Default.Logger = certLogger(os.Stdout)
 
-	if err := certmagic.HTTPS([]string{gsDomain}, o.publicMux()); err != nil {
+	if err := certmagic.HTTPS({gsDomain}, o.publicMux()); err != nil {
 		Log(c.InRed("Failed to start public status server with HTTPS: " + err.Error()))
 	}
 }
@@ -80,15 +81,17 @@ func main() {
 
 	o := newOrbiter(cfg, ver)
 
-	setFatalCleanup(o.pool.shutdown)
+	setFatalCleanup(o.shutdown)
 
 	signals := make(chan os.Signal, 1)
+
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
 		sig := <-signals
-		Log(c.InYellow("Received " + sig.String() + ", shutting down RCC instances..."))
-		o.pool.shutdown()
+
+		Log(c.InYellow("Received " + sig.String() + ", shutting down gameservers and RCC instances..."))
+		o.shutdown()
 		os.Exit(0)
 	}()
 
@@ -100,8 +103,19 @@ func main() {
 	private, err := net.Listen("tcp", cfg.PrivateAddr)
 
 	Fatal(err, "Failed to bind the Site listener on "+cfg.PrivateAddr+".")
+
+	// only once the ports are bound, as they show that no other Orbiter is running and using these files
+	removeLeftovers(studioLeftovers)
 	Log(c.InPurple("Starting RCCService..."))
-	Fatal(o.pool.start(), "RCCService took too long to start.")
+
+	err = o.pool.start()
+
+	// a signal during startup kills the instance being waited for; its handler exits once everything has stopped
+	if o.pool.stopped() {
+		select {}
+	}
+
+	Fatal(err, "RCCService took too long to start.")
 
 	go servePublic(o, cfg)
 	go func() {

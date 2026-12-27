@@ -54,7 +54,7 @@ func TestCheckSystemDLLs(t *testing.T) {
 	t.Run("found in SysWOW64", func(t *testing.T) {
 		root := t.TempDir()
 
-		writeDLL(t, root, "SysWOW64", []byte{'M', 'Z'})
+		writeDLL(t, root, "SysWOW64", {'M', 'Z'})
 
 		if err := checkSystemDLLs(rccSystemDLLs, root); err != nil {
 			t.Errorf("checkSystemDLLs with the DLL in SysWOW64 = %v, want nil", err)
@@ -84,7 +84,7 @@ func TestFindRCCExe(t *testing.T) {
 		}
 
 		for _, dll := range rccDLLs {
-			if err := os.WriteFile(filepath.Join(filepath.Dir(path), dll), []byte{'M', 'Z'}, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), dll), {'M', 'Z'}, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -315,7 +315,6 @@ func TestReadAndCloseBody(t *testing.T) {
 	big := &testReadCloser{
 		Reader: strings.NewReader("response body"),
 	}
-
 	if _, err := readAndCloseBody(big, 4); err == nil || !big.closed {
 		t.Errorf("an oversized body was accepted (err %v) or left open", err)
 	}
@@ -330,8 +329,8 @@ func TestSpawnRefusesAMissingExecutable(t *testing.T) {
 	}
 
 	p := &pool{
-		jobs: map[string]*job{},
-		reserved: map[int]struct{}{},
+		jobs: {},
+		reserved: {},
 	}
 
 	if inst, err := p.spawn("render", nil); inst != nil || err == nil || !strings.Contains(err.Error(), "not found") {
@@ -363,6 +362,20 @@ func TestStopRenewingIsOnce(t *testing.T) {
 	}
 }
 
+// addTestJob puts a running job in a pool and on one of its instances
+func addTestJob(p *pool, inst *rccInstance, kind, id string) *job {
+	j := &job{
+		id: id,
+		kind: kind,
+		instance: inst,
+		stopRenew: make(chan struct{}),
+	}
+	p.jobs[jobKey(kind, id)] = j
+	inst.jobs[id] = j
+
+	return j
+}
+
 // testInstance builds a pool instance holding n filler jobs
 func testInstance(port int, kind string, alive bool, jobs int) *rccInstance {
 	inst := &rccInstance{
@@ -377,6 +390,32 @@ func testInstance(port int, kind string, alive bool, jobs int) *rccInstance {
 	}
 
 	return inst
+}
+
+func TestIdleShutdownNeverKillsAnInstanceWithAJob(t *testing.T) {
+	for range 500 {
+		inst := testInstance(64989, "host", true, 0)
+		p := &pool{
+			maxJobs: 3,
+			jobs: {},
+			instances: {inst},
+		}
+		picked := make(chan bool, 1)
+
+		go func() {
+			_, ok := p.pickInstance(&job{
+				id: "1",
+				kind: "host",
+			})
+			picked <- ok
+		}()
+
+		p.idleShutdown(inst)
+
+		if ok := <-picked; ok && !inst.isAlive() {
+			t.Fatal("an instance was given a job and then shut down as empty")
+		}
+	}
 }
 
 func TestIdleShutdownOnlyClosesEmptyHostInstances(t *testing.T) {
@@ -416,33 +455,45 @@ func TestPickInstance(t *testing.T) {
 	host := testInstance(4, "host", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		instances: []*rccInstance{busy, free, dead, host},
+		instances: {busy, free, dead, host},
 	}
 
-	if got, ok := p.pickInstance(&job{id: "r", kind: "render"}); !ok || got != free {
+	if got, ok := p.pickInstance(&job{
+		id: "r",
+		kind: "render",
+	}); !ok || got != free {
 		t.Errorf("pickInstance(render) = %v, %v, want the live render instance with fewest jobs", got, ok)
 	}
 
-	if got, ok := p.pickInstance(&job{id: "h", kind: "host"}); !ok || got != host {
+	if got, ok := p.pickInstance(&job{
+		id: "h",
+		kind: "host",
+	}); !ok || got != host {
 		t.Errorf("pickInstance(host) = %v, %v, want the host instance", got, ok)
 	}
 
-	if _, ok := p.pickInstance(&job{id: "s", kind: "studio"}); ok {
+	if _, ok := p.pickInstance(&job{
+		id: "s",
+		kind: "studio",
+	}); ok {
 		t.Errorf("pickInstance(studio) found an instance")
 	}
 
 	full := &pool{
 		maxJobs: 1,
-		instances: []*rccInstance{testInstance(5, "render", true, 1), testInstance(6, "render", true, 1)},
+		instances: {testInstance(5, "render", true, 1), testInstance(6, "render", true, 1)},
 	}
 
-	if _, ok := full.pickInstance(&job{id: "r", kind: "render"}); ok {
+	if _, ok := full.pickInstance(&job{
+		id: "r",
+		kind: "render",
+	}); ok {
 		t.Errorf("pickInstance found room in a full pool")
 	}
 
 	// the picked render instance holds the new job, and the host instance its own
-	if n := free.countJobs(); n != 2 {
-		t.Errorf("countJobs = %d, want 2 once the picked job took its slot", n)
+	if n := len(free.jobs); n != 2 {
+		t.Errorf("free holds %d jobs, want 2 once the picked job took its slot", n)
 	}
 }
 
@@ -450,7 +501,7 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 	inst := testInstance(1, "render", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		instances: []*rccInstance{inst},
+		instances: {inst},
 	}
 
 	var (
@@ -460,7 +511,10 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 
 	for i := range 50 {
 		wg.Go(func() {
-			if _, ok := p.pickInstance(&job{id: strconv.Itoa(i), kind: "render"}); ok {
+			if _, ok := p.pickInstance(&job{
+				id: strconv.Itoa(i),
+				kind: "render",
+			}); ok {
 				placed.Add(1)
 			}
 		})
@@ -468,35 +522,21 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 
 	wg.Wait()
 
-	if n := placed.Load(); n != 3 || inst.countJobs() != 3 {
-		t.Errorf("placed %d jobs, instance holds %d, want 3 and 3", n, inst.countJobs())
+	if n := placed.Load(); n != 3 || len(inst.jobs) != 3 {
+		t.Errorf("placed %d jobs, instance holds %d, want 3 and 3", n, len(inst.jobs))
 	}
 }
 
 func TestPoolJobBookkeeping(t *testing.T) {
 	newPool := func() (*pool, *rccInstance, *job, *job) {
 		inst := testInstance(64989, "render", true, 0)
-		host := &job{
-			id: "host-job",
-			kind: "host",
-			instance: inst,
-			stopRenew: make(chan struct{}),
-		}
 		p := &pool{
-			jobs: map[string]*job{},
-			instances: []*rccInstance{inst},
+			jobs: {},
+			instances: {inst},
 			reserved: map[int]struct{}{inst.port: {}},
 		}
-		render := &job{
-			id: "render-job",
-			kind: "render",
-			instance: inst,
-			stopRenew: make(chan struct{}),
-		}
-		p.jobs[jobKey(render.kind, render.id)] = render
-		p.jobs[jobKey(host.kind, host.id)] = host
-		inst.jobs[render.id] = render
-		inst.jobs[host.id] = host
+		render := addTestJob(p, inst, "render", "render-job")
+		host := addTestJob(p, inst, "host", "host-job")
 
 		return p, inst, render, host
 	}
@@ -575,26 +615,12 @@ func TestPoolJobIDsDoNotCollideAcrossKinds(t *testing.T) {
 	hostInst := testInstance(64990, "host", true, 0)
 	p := &pool{
 		maxJobs: 3,
-		jobs: map[string]*job{},
-		instances: []*rccInstance{renderInst, hostInst},
+		jobs: {},
+		instances: {renderInst, hostInst},
 		reserved: map[int]struct{}{64989: {}, 64990: {}},
 	}
-	render := &job{
-		id: "42",
-		kind: "render",
-		instance: renderInst,
-		stopRenew: make(chan struct{}),
-	}
-	host := &job{
-		id: "42",
-		kind: "host",
-		instance: hostInst,
-		stopRenew: make(chan struct{}),
-	}
-	p.jobs[jobKey("render", "42")] = render
-	p.jobs[jobKey("host", "42")] = host
-	renderInst.jobs["42"] = render
-	hostInst.jobs["42"] = host
+	render := addTestJob(p, renderInst, "render", "42")
+	host := addTestJob(p, hostInst, "host", "42")
 
 	if p.getJob("render", "42") != render {
 		t.Errorf("getJob did not find the render job")
@@ -615,6 +641,73 @@ func TestPoolJobIDsDoNotCollideAcrossKinds(t *testing.T) {
 	}
 }
 
+func TestPoolShutdownKillsChildInstances(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix sleep child process")
+	}
+
+	cmd := exec.Command("sleep", "30")
+
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot start sleep: %v", err)
+	}
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- cmd.Wait()
+	}()
+
+	inst := testInstance(64989, "render", true, 0)
+	inst.child = cmd
+	p := &pool{
+		jobs: {},
+		instances: {inst},
+		reserved: map[int]struct{}{64989: {}},
+		stop: make(chan struct{}),
+	}
+
+	p.shutdown()
+	p.shutdown()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown left the child process running")
+	}
+
+	if inst.alive {
+		t.Errorf("shutdown left the instance alive")
+	}
+}
+
+func TestSubmitStopsWaitingForADeadInstance(t *testing.T) {
+	inst := testInstance(1, "host", true, 0)
+	p := &pool{
+		maxJobs: 3,
+		client: {},
+		jobs: {},
+		instances: {inst},
+	}
+	result := make(chan error, 1)
+
+	go func() {
+		result <- p.Submit("1", "host", "<soap/>")
+	}()
+
+	time.Sleep(200 * time.Millisecond)
+	inst.kill()
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Error("a submit to a dead instance succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the submit still waits for an instance which has died")
+	}
+}
+
 func (r *testReadCloser) Close() error {
 	r.closed = true
 
@@ -632,7 +725,7 @@ func TestAllocPortSkipsReservedAndInUse(t *testing.T) {
 	base := ln.Addr().(*net.TCPAddr).Port
 	p := &pool{
 		basePort: base,
-		reserved: map[int]struct{}{},
+		reserved: {},
 	}
 
 	// base is held by ln, so allocation must move past it and remember where it landed
@@ -677,9 +770,9 @@ func TestWaitForRCCResponds(t *testing.T) {
 
 	defer srv.Close()
 
-	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	inst := testInstance(srv.Listener.Addr().(*net.TCPAddr).Port, "render", true, 0)
 
-	if err := waitForRCC(port); err != nil {
+	if err := (&pool{}).waitForRCC(inst, nil); err != nil {
 		t.Errorf("waitForRCC on a live port = %v", err)
 	}
 }
@@ -697,7 +790,7 @@ func testPoolWithRCC(t *testing.T, respond func(w http.ResponseWriter, call soap
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 
-			respond(w, soapCall{
+			respond(w, {
 				action: r.Header.Get("SOAPAction"),
 				body: string(body),
 			})
@@ -715,11 +808,11 @@ func testPoolWithRCC(t *testing.T, respond func(w http.ResponseWriter, call soap
 	p := &pool{
 		maxJobs: 3,
 		expiration: "300",
-		client: &http.Client{
+		client: {
 			Timeout: 5 * time.Second,
 		},
-		jobs: map[string]*job{},
-		instances: []*rccInstance{inst},
+		jobs: {},
+		instances: {inst},
 		reserved: map[int]struct{}{inst.port: {}},
 	}
 
@@ -731,15 +824,8 @@ func TestCloseJobFaultStillFreesSlot(t *testing.T) {
 		w.Write([]byte("<SOAP-ENV:Fault/>"))
 	})
 	inst.kind = "host"
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	p.jobs[jobKey(j.kind, j.id)] = j
-	inst.jobs[j.id] = j
 
+	addTestJob(p, inst, "host", "h1")
 	p.CloseJob("host", "h1")
 
 	if p.getJob("host", "h1") != nil {
@@ -766,15 +852,8 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 		w.Write([]byte("ok"))
 	})
 	inst.kind = "host"
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	p.jobs[jobKey(j.kind, j.id)] = j
-	inst.jobs[j.id] = j
 
+	addTestJob(p, inst, "host", "h1")
 	p.CloseJob("host", "missing")
 	mu.Lock()
 	if len(calls) != 0 {
@@ -812,6 +891,22 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 	}
 }
 
+func TestSubmitFailureClosesAnEmptyHostInstance(t *testing.T) {
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		time.Sleep(200 * time.Millisecond)
+	})
+	inst.kind = "host"
+	p.client.Timeout = 50 * time.Millisecond
+
+	if err := p.Submit("1", "host", "<soap/>"); err == nil {
+		t.Fatal("submit to a hung instance succeeded")
+	}
+
+	if inst.isAlive() {
+		t.Errorf("a hung host instance was kept for the next start")
+	}
+}
+
 func TestSubmitFaultUndoesJob(t *testing.T) {
 	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
 		w.Write([]byte("<SOAP-ENV:Fault><faultstring>no</faultstring></SOAP-ENV:Fault>"))
@@ -827,6 +922,19 @@ func TestSubmitFaultUndoesJob(t *testing.T) {
 
 	if len(inst.jobs) != 0 {
 		t.Errorf("a faulted submit left the job on its instance")
+	}
+}
+
+func TestSubmitFinishedRenderSurvivesALostReply(t *testing.T) {
+	var p *pool
+
+	p, _ = testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		p.freeRenderSlot("job1")
+		w.Write([]byte("<SOAP-ENV:Fault/>"))
+	})
+
+	if err := p.Submit("job1", "render", "<soap/>"); err != nil {
+		t.Errorf("a finished render was reported as failed: %v", err)
 	}
 }
 
@@ -884,8 +992,8 @@ func TestSubmitRegistersJobOnInstance(t *testing.T) {
 }
 
 func TestSubmitRenderFinishedBeforeSOAPReply(t *testing.T) {
-	started := make(chan struct{})
 	reply := make(chan struct{})
+	started := make(chan struct{})
 	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
 		if call.action == "http://roblox.com/OpenJobEx" {
 			close(started)
@@ -893,13 +1001,15 @@ func TestSubmitRenderFinishedBeforeSOAPReply(t *testing.T) {
 		} else {
 			t.Errorf("unexpected SOAP action after render finished: %s", call.action)
 		}
+
 		w.Write([]byte("ok"))
 	})
-
 	result := make(chan error, 1)
+
 	go func() {
 		result <- p.Submit("job1", "render", "<soap/>")
 	}()
+
 	<-started
 	p.freeRenderSlot("job1")
 	close(reply)
@@ -907,115 +1017,45 @@ func TestSubmitRenderFinishedBeforeSOAPReply(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Errorf("finished render returned a startup error: %v", err)
 	}
+
 	if p.getJob("render", "job1") != nil || len(inst.jobs) != 0 {
 		t.Error("finished render still holds a slot")
 	}
 }
 
-func TestSubmitClosedWhileStartingClosesStartedJob(t *testing.T) {
-	for _, kind := range []string{"host", "render"} {
-		t.Run(kind, func(t *testing.T) {
-			var (
-				mu sync.Mutex
-				events []string
-				closeCalls int
-			)
-			openStarted := make(chan struct{})
-			releaseOpen := make(chan struct{})
-			var openOnce sync.Once
+func TestSubmitTimeoutClosesTheJobOnASharedInstance(t *testing.T) {
+	closed := make(chan string, 1)
+	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+		if call.action == "http://roblox.com/CloseJob" {
+			closed <- call.body
 
-			p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
-				switch call.action {
-				case "http://roblox.com/OpenJobEx":
-					mu.Lock()
-					events = append(events, "open")
-					mu.Unlock()
-					openOnce.Do(func() {
-						close(openStarted)
-					})
-					<-releaseOpen
-					mu.Lock()
-					events = append(events, "open-reply")
-					mu.Unlock()
-				case "http://roblox.com/CloseJob":
-					mu.Lock()
-					closeCalls++
-					events = append(events, "close")
-					mu.Unlock()
-				}
+			return
+		}
 
-				w.Write([]byte("ok"))
-			})
-			inst.kind = kind
-
-			submitErr := make(chan error, 1)
-			go func() {
-				submitErr <- p.Submit("job1", kind, "<soap/>")
-			}()
-
-			<-openStarted
-			p.CloseJob(kind, "job1")
-			close(releaseOpen)
-
-			if err := <-submitErr; err == nil || !strings.Contains(err.Error(), "closed before it started") {
-				t.Errorf("submit error = %v, want a closed-before-start error", err)
-			}
-
-			waitFor(t, "the orphan close after OpenJobEx replies", func() bool {
-				mu.Lock()
-				defer mu.Unlock()
-
-				return closeCalls >= 2 && events[len(events)-2] == "open-reply" && events[len(events)-1] == "close"
-			})
-
-			if p.getJob(kind, "job1") != nil {
-				t.Errorf("a job closed during submit was left in the pool")
-			}
-
-			if len(inst.jobs) != 0 {
-				t.Errorf("a job closed during submit left %d slots on its instance", len(inst.jobs))
-			}
-		})
+		time.Sleep(200 * time.Millisecond)
+	})
+	inst.kind = "host"
+	inst.jobs["other"] = {
+		id: "other",
+		kind: "host",
 	}
-}
+	p.client.Timeout = 50 * time.Millisecond
 
-func TestPoolShutdownKillsChildInstances(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a Unix sleep child process")
+	if err := p.Submit("1", "host", "<soap/>"); err == nil {
+		t.Fatal("a timed out submit succeeded")
 	}
 
-	cmd := exec.Command("sleep", "30")
-	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot start sleep: %v", err)
+	if !inst.isAlive() {
+		t.Errorf("an instance with another job was closed")
 	}
-
-	done := make(chan error, 1)
-
-	go func() {
-		done <- cmd.Wait()
-	}()
-
-	inst := testInstance(64989, "render", true, 0)
-	inst.child = cmd
-
-	p := &pool{
-		jobs: map[string]*job{},
-		instances: []*rccInstance{inst},
-		reserved: map[int]struct{}{64989: {}},
-		stop: make(chan struct{}),
-	}
-
-	p.shutdown()
-	p.shutdown()
 
 	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("shutdown left the child process running")
-	}
-
-	if inst.alive {
-		t.Errorf("shutdown left the instance alive")
+	case body := <-closed:
+		if !strings.Contains(body, "<ns1:jobID>1</ns1:jobID>") {
+			t.Errorf("close body = %q, want job 1", body)
+		}
+	default:
+		t.Errorf("a job which may have started was left running on RCC")
 	}
 }
 
@@ -1057,13 +1097,7 @@ func TestRenewLoopRenewsUntilStopped(t *testing.T) {
 	})
 	inst.kind = "host"
 	p.renewSeconds = 1
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	inst.jobs[j.id] = j
+	j := addTestJob(p, inst, "host", "h1")
 
 	go p.renewLoop(j)
 
@@ -1089,13 +1123,7 @@ func TestRenewLoopStopsOnFault(t *testing.T) {
 	})
 	inst.kind = "host"
 	p.renewSeconds = 1
-	j := &job{
-		id: "h1",
-		kind: "host",
-		instance: inst,
-		stopRenew: make(chan struct{}),
-	}
-	inst.jobs[j.id] = j
+	j := addTestJob(p, inst, "host", "h1")
 
 	defer j.stopRenewing()
 	go p.renewLoop(j)
@@ -1109,6 +1137,83 @@ func TestRenewLoopStopsOnFault(t *testing.T) {
 
 	if n := renewals.Load(); n != 1 {
 		t.Errorf("renewals after a fault = %d, want 1", n)
+	}
+}
+
+func TestSubmitClosedWhileStartingClosesStartedJob(t *testing.T) {
+	for _, kind := range []string{"host", "render"} {
+		t.Run(kind, func(t *testing.T) {
+			var (
+				mu sync.Mutex
+				events []string
+				closeCalls int
+			)
+
+			openStarted := make(chan struct{})
+			releaseOpen := make(chan struct{})
+
+			var openOnce sync.Once
+
+			p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
+				switch call.action {
+				case "http://roblox.com/OpenJobEx":
+					mu.Lock()
+
+					events = append(events, "open")
+
+					mu.Unlock()
+					openOnce.Do(func() {
+						close(openStarted)
+					})
+					<-releaseOpen
+					mu.Lock()
+
+					events = append(events, "open-reply")
+
+					mu.Unlock()
+				case "http://roblox.com/CloseJob":
+					mu.Lock()
+
+					closeCalls++
+
+					events = append(events, "close")
+
+					mu.Unlock()
+				}
+
+				w.Write([]byte("ok"))
+			})
+			inst.kind = kind
+			submitErr := make(chan error, 1)
+
+			go func() {
+				submitErr <- p.Submit("job1", kind, "<soap/>")
+			}()
+
+			<-openStarted
+			p.CloseJob(kind, "job1")
+			close(releaseOpen)
+
+			if err := <-submitErr; err == nil || !strings.Contains(err.Error(), "closed before it started") {
+				t.Errorf("submit error = %v, want a closed-before-start error", err)
+			}
+
+			waitFor(t, "the orphan close after OpenJobEx replies", func() bool {
+				mu.Lock()
+
+				defer mu.Unlock()
+
+				return closeCalls >= 2 && events[len(events)-2] == "open-reply" && events[len(events)-1] == "close"
+			})
+
+			if p.getJob(kind, "job1") != nil {
+				t.Errorf("a job closed during submit was left in the pool")
+			}
+
+			if len(inst.jobs) != 0 {
+				t.Errorf("a job closed during submit left %d slots on its instance", len(inst.jobs))
+			}
+		})
 	}
 }
 

@@ -39,23 +39,6 @@ const (
 // placeholderKeys are the example values from the env files. A key equal to one is refused
 var placeholderKeys = []string{"password", "change-me-to-a-long-random-key", "replace-me-with-a-long-random-key"}
 
-// isPlaceholderKey reports whether key is one of the example values
-func isPlaceholderKey(key string) bool {
-	return slices.Contains(placeholderKeys, key)
-}
-
-// isLoopbackHostname reports whether a URL hostname names localhost or a loopback IP address
-func isLoopbackHostname(host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == "localhost" {
-		return true
-	}
-
-	ip := net.ParseIP(host)
-
-	return ip != nil && ip.IsLoopback()
-}
-
 // addrPort reads the port from a host:port listener address
 func addrPort(addr string) (int, error) {
 	_, portStr, err := net.SplitHostPort(addr)
@@ -69,6 +52,24 @@ func addrPort(addr string) (int, error) {
 	}
 
 	return port, nil
+}
+
+// isLoopbackHostname reports whether a URL hostname names localhost or a loopback IP address
+func isLoopbackHostname(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+
+	if host == "localhost" {
+		return true
+	}
+
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
+}
+
+// isPlaceholderKey reports whether key is one of the example values
+func isPlaceholderKey(key string) bool {
+	return slices.Contains(placeholderKeys, key)
 }
 
 // loadConfig reads and checks the environment. lookup is os.LookupEnv in production
