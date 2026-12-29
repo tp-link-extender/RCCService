@@ -178,7 +178,7 @@ end
 local toolAnim = "None"
 local toolAnimTime = 0
 
-local jumpAnimTime = 0
+local jumpAnimEnd = 0
 local jumpAnimDuration = 0.31
 
 local toolTransitionTime = 0.1
@@ -413,6 +413,7 @@ function onRunning(speed)
 		setAnimationSpeed(speed / scale)
 		pose = "Running"
 	else
+		if currentAnim == "idle" and currentAnimTrack and currentAnimTrack.IsPlaying then return end
 		if emoteNames[currentAnim] == nil then
 			playAnimation("idle", 0.1, Humanoid)
 			pose = "Standing"
@@ -424,9 +425,15 @@ function onDied()
 	pose = "Dead"
 end
 
-function onJumping()
+-- Start the original jump interval at takeoff, between controller updates.
+local function jumpFinished()
+	return time() >= jumpAnimEnd
+end
+
+function onJumping(active)
+	if active == false then return end
+	jumpAnimEnd = time() + jumpAnimDuration
 	playAnimation("jump", 0.1, Humanoid)
-	jumpAnimTime = jumpAnimDuration
 	pose = "Jumping"
 end
 
@@ -441,8 +448,15 @@ function onGettingUp()
 	pose = "GettingUp"
 end
 
-function onFreeFall()
-	if (jumpAnimTime <= 0) then
+function onFreeFall(active)
+	if active == false then return end
+	-- This engine also fires FreeFalling(true) when entering Landed.
+	if Humanoid:GetState() == Enum.HumanoidStateType.Landed then
+		jumpAnimEnd = 0
+		if pose == "FreeFall" or pose == "Jumping" then pose = "Landed" end
+		return
+	end
+	if jumpFinished() then
 		playAnimation("fall", fallTransitionTime, Humanoid)
 	end
 	pose = "FreeFall"
@@ -507,22 +521,14 @@ function getToolAnim(tool)
 	return nil
 end
 
-local lastTick = 0
-
 function move(time)
 	local amplitude = 1
 	local frequency = 1
-  	local deltaTime = time - lastTick
-  	lastTick = time
 
 	local climbFudge = 0
 	local setAngles = false
 
-  	if (jumpAnimTime > 0) then
-  		jumpAnimTime = jumpAnimTime - deltaTime
-  	end
-
-	if (pose == "FreeFall" and jumpAnimTime <= 0) then
+	if pose == "FreeFall" and jumpFinished() then
 		playAnimation("fall", fallTransitionTime, Humanoid)
 	elseif (pose == "Seated") then
 		playAnimation("sit", 0.5, Humanoid)

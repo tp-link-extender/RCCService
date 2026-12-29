@@ -216,6 +216,17 @@ end)
 RunService.Heartbeat:connect(processJoinChecks)
 RunService.Heartbeat:connect(checkAdmittedPlayers)
 
+if _PLACE_ID > 0 and hostServerTicket ~= "" then
+	local friends = game:GetService("FriendService")
+	local endpoint = url .. "/api/game/friends?placeId=" .. tostring(_PLACE_ID)
+		.. "&serverTicket=" .. urlEncode(hostServerTicket) .. "&userId=%d"
+	-- Create also fires on acceptance, and Delete also fires on unfriend.
+	friends:SetGetFriendsUrl(endpoint)
+	friends:SetCreateFriendRequestUrl(endpoint .. "&action=request&otherUserId=%d")
+	friends:SetDeleteFriendRequestUrl(endpoint .. "&action=remove&otherUserId=%d")
+	friends:SetEnabled(true)
+end
+
 NetworkServer:Start(_SERVER_PORT)
 print "[Orbiter][RCC]: network server started"
 _PRESENCE_PING
