@@ -171,7 +171,14 @@ func hostScriptFor(cfg config, serve string, id int, pingToken, storeToken strin
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_PERSISTENCE_TOKEN", luaQuote(storeToken), "_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
+	profileRoot := "http://" + loopbackAddr + "/rcc/" + rccProfileToken(storeToken) + "/"
+	replacer := strings.NewReplacer(
+		"_PROFILE_ROOT", profileRoot, "_PROFILE_MARKER", "__MercuryProfileReady",
+		"_PERSISTENCE_TOKEN", luaQuote(storeToken), "_BASE_URL", baseURL,
+		"_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation),
+		"_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine,
+		"_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken),
+		"_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
 
 	return replacer.Replace(rccHostScript)
 }

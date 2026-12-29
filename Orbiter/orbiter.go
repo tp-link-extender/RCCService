@@ -38,6 +38,7 @@ type orbiter struct {
 	storeMu sync.Mutex
 	stores map[int]*storeJob
 	storeSlots chan struct{}
+	profileSlots chan struct{}
 	storeReadTimeout time.Duration
 }
 
@@ -107,6 +108,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 		pingTokens: make(map[string]string),
 		stores: make(map[int]*storeJob),
 		storeSlots: make(chan struct{}, 64),
+		profileSlots: make(chan struct{}, 64),
 		storeReadTimeout: 10*time.Second,
 	}
 }
@@ -122,6 +124,12 @@ func (o *orbiter) loopbackMux() http.Handler {
 	mux.HandleFunc("POST /persistence/{operation}", o.persistenceRoute)
 	mux.HandleFunc("GET /studio/{token}/game/GetAllowedExperimentalFeatures", o.studioFeatures)
 	mux.HandleFunc("GET /studio/{token}/persistence/get", o.persistenceRoute)
+	mux.HandleFunc("GET /studio/{token}/persistence/profile", o.profileRoute)
+	mux.HandleFunc("POST /studio/{token}/persistence/profile", o.profileRoute)
+	mux.HandleFunc("GET /studio/{token}/profiles/status", o.profileStatus)
+	mux.HandleFunc("GET /rcc/{profileToken}/persistence/profile", o.profileRoute)
+	mux.HandleFunc("POST /rcc/{profileToken}/persistence/profile", o.profileRoute)
+	mux.HandleFunc("GET /rcc/{profileToken}/profiles/status", o.profileStatus)
 	mux.HandleFunc("POST /studio/{token}/persistence/{operation}", o.persistenceRoute)
 
 	return mux

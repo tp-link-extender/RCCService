@@ -102,6 +102,75 @@ local function validateJoin(player, ticket, username)
 	return ok and response == "OK"
 end
 
+-- RCC's OpenJobEx script uses Heartbeat for scheduling. Only validated
+-- players get a profile. The native URL is a printf format string, so the
+-- only percent directive must be the engine's numeric user ID.
+local profileRoot = "_PROFILE_ROOT"
+local profileMarker = "_PROFILE_MARKER"
+local profiles = {}
+local function openProfile(player, ticket)
+	if _PLACE_ID <= 0 or player.UserId <= 0 or player.Parent ~= Players then return end
+	local path = profileRoot .. "persistence/profile?placeId=_PLACE_ID&userId=%d&ticket=" .. ticket .. "&sequence="
+	local ok = pcall(function()
+		Players:SetLoadDataUrl(path .. "0")
+		player:LoadData()
+	end)
+	if ok then
+		profiles[player] = {path = path, sequence = 0, deadline = tick() + 30, nextSave = tick() + 60}
+	else
+		print("[Orbiter][RCC]: Could not start player data load")
+	end
+end
+
+local function saveProfile(player, entry, final)
+	if not player.DataReady or not player:LoadBoolean(profileMarker) then return end
+	entry.sequence = entry.sequence + 1
+	local ok = pcall(function()
+		Players:SetSaveDataUrl(entry.path .. entry.sequence .. (final and "&final=1" or ""))
+		player:SaveData()
+	end)
+	if not ok then print("[Orbiter][RCC]: Could not queue player data save") end
+end
+
+local function finishProfile(player)
+	local entry = profiles[player]
+	profiles[player] = nil
+	if entry then saveProfile(player, entry, true) end
+end
+Players.PlayerRemoving:connect(finishProfile)
+
+local nextProfileCheck = 0
+local polling = false
+RunService.Heartbeat:connect(function()
+	local now = tick()
+	if not next(profiles) or now < nextProfileCheck then return end
+	nextProfileCheck = now + 1
+	for player, entry in pairs(profiles) do
+		if entry.flushAt and now >= entry.flushAt then
+			finishProfile(player)
+		elseif (player.DataReady and not player:LoadBoolean(profileMarker))
+			or (not player.DataReady and now >= entry.deadline) then
+			profiles[player] = nil
+			print("[Orbiter][RCC]: Player data unavailable, saving disabled")
+		elseif now >= entry.nextSave then
+			entry.nextSave = now + 60
+			saveProfile(player, entry, false)
+		end
+	end
+	if polling or not next(profiles) then return end
+	polling = true
+	local ok, status = ypcall(function()
+		return game:HttpGetAsync(profileRoot .. "profiles/status?placeId=_PLACE_ID", true)
+	end)
+	polling = false
+	if ok and status == "flush" then
+		for player, entry in pairs(profiles) do
+			entry.flushAt = tick() + 0.25
+			pcall(function() player:Kick() end)
+		end
+	end
+end)
+
 local pendingJoins = {}
 
 -- the players let in with a join ticket, matched by ticket as 2 clients of one user share its id
@@ -139,6 +208,7 @@ local function processJoinChecks()
 					-- a malformed ticket would have every check refused, and would need escaping in JSON
 					if #ticket <= 64 and not string.find(ticket, "[^%w_%-]") then
 						table.insert(admittedPlayers, { player = player, ticket = ticket })
+						openProfile(player, ticket)
 					end
 				else
 					print("[Orbiter][RCC]: rejected join for user " .. tostring(player.userId))

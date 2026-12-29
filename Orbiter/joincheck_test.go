@@ -7,7 +7,7 @@ import (
 )
 
 func TestValidateJoinRouteForwardsToSite(t *testing.T) {
-	var gotAuth, gotTicket, gotUserID, gotUsername, gotPlaceID string
+	var gotAuth, gotTicket, gotUserID, gotUsername, gotPlaceID, gotLaunch string
 
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/game/validatejoin" {
@@ -16,6 +16,7 @@ func TestValidateJoinRouteForwardsToSite(t *testing.T) {
 		}
 
 		gotAuth = r.Header.Get("Authorization")
+		gotLaunch = r.Header.Get(launchHeader)
 		gotTicket = r.URL.Query().Get("ticket")
 		gotUserID = r.URL.Query().Get("userId")
 		gotUsername = r.URL.Query().Get("username")
@@ -33,6 +34,7 @@ func TestValidateJoinRouteForwardsToSite(t *testing.T) {
 
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
+	job := o.startStore(7, false)
 
 	token, err := o.issuePingToken(hostPingKey(7))
 	if err != nil {
@@ -46,7 +48,7 @@ func TestValidateJoinRouteForwardsToSite(t *testing.T) {
 		t.Fatalf("allowed validatejoin = %d %q, want 200 OK", rec.Code, rec.Body.String())
 	}
 
-	if gotAuth != "Bearer "+testKey || gotTicket != "abc123" || gotUserID != "42" || gotUsername != "Alice Bob" || gotPlaceID != "7" {
+	if gotLaunch != job.launch || gotAuth != "Bearer "+testKey || gotTicket != "abc123" || gotUserID != "42" || gotUsername != "Alice Bob" || gotPlaceID != "7" {
 		t.Errorf("forwarded request = (%q, %q, %q, %q, %q)", gotAuth, gotTicket, gotUserID, gotUsername, gotPlaceID)
 	}
 

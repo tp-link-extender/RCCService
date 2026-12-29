@@ -170,6 +170,11 @@ func TestStoreShutdown(t *testing.T) {
 	o := testOrbiter(t)
 	var closed atomic.Int32
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/octet-stream" {
+			t.Error("retirement must use a non-form POST to reach the Site handler")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if r.URL.Path == "/persistence/close" && r.Header.Get(launchHeader) != "" && r.Header.Get("Authorization") == "Bearer "+testKey {
 			closed.Add(1)
 		}

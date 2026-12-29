@@ -21,14 +21,20 @@ const maxStoreTraffic = 128 << 20
 
 // token stays on the host. launch is the generation used by the Site to fence old writes.
 type storeJob struct {
+	profiles      profileGroup
+	stop          sync.Once
 	token, launch string
 	studio        bool
 	ctx           context.Context
 	cancel        context.CancelFunc
 	slots         chan struct{}
-	mu            sync.Mutex
-	reset         time.Time
-	used          int
+	storeTraffic
+}
+
+type storeTraffic struct {
+	mu    sync.Mutex
+	reset time.Time
+	used  int
 }
 
 func (o *orbiter) startStore(id int, studio bool) *storeJob {
@@ -41,11 +47,19 @@ func (o *orbiter) startStore(id int, studio bool) *storeJob {
 	if old := o.stores[id]; old != nil {
 		old.cancel()
 	}
+	job.profiles.init()
 	o.stores[id] = job
 	return job
 }
 
 func (o *orbiter) stopStore(id int, job *storeJob) {
+	job.stop.Do(func() {
+		job.profiles.drain(job.ctx, id, 6*time.Second)
+		o.retireStore(id, job)
+	})
+}
+
+func (o *orbiter) retireStore(id int, job *storeJob) {
 	o.storeMu.Lock()
 	job.cancel()
 	if o.stores[id] != job {
@@ -58,7 +72,8 @@ func (o *orbiter) stopStore(id int, job *storeJob) {
 	// Retirement is conditional on this generation. A delayed close cannot retire a replacement.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	res, err := o.siteRequest(ctx, http.MethodPost, "/persistence/close?placeId="+strconv.Itoa(id), nil, launchHeader, job.launch)
+	// The Site treats a missing content type as a form submission, even for an empty POST.
+	res, err := o.siteRequest(ctx, http.MethodPost, "/persistence/close?placeId="+strconv.Itoa(id), nil, "Content-Type", "application/octet-stream", launchHeader, job.launch)
 	if err == nil {
 		defer res.Body.Close()
 	}
@@ -72,7 +87,6 @@ func (o *orbiter) stopAllStores() {
 	var pending sync.WaitGroup
 	o.storeMu.Lock()
 	for id, job := range o.stores {
-		job.cancel()
 		pending.Go(func() { o.stopStore(id, job) })
 	}
 	o.storeMu.Unlock()
@@ -90,7 +104,7 @@ func (o *orbiter) storeFor(id int, studio bool, token string) *storeJob {
 }
 
 // All workers serving this launch share one Orbiter ingress. Account for wire bytes in both directions.
-func (j *storeJob) charge(n int) bool {
+func (j *storeTraffic) charge(n int) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if now := time.Now(); !now.Before(j.reset) {

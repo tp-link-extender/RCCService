@@ -43,6 +43,8 @@ func TestTemplatePlaceholders(t *testing.T) {
 				"_PERSISTENCE_TOKEN",
 				"_PLACE_ID",
 				"_PRESENCE_PING",
+				"_PROFILE_MARKER",
+				"_PROFILE_ROOT",
 				"_SERVER_PORT",
 				"_SERVER_TICKET",
 				"_VALIDATE_JOIN_URL",

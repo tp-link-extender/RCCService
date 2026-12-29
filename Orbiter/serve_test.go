@@ -21,6 +21,8 @@ var hostPlaceholders = []string{
 	"_HOSTPING_URL",
 	"_SERVER_TICKET",
 	"_PERSISTENCE_TOKEN",
+	"_PROFILE_ROOT",
+	"_PROFILE_MARKER",
 	"_VALIDATE_JOIN_URL",
 	"_CHECK_PLAYERS_URL",
 }
@@ -67,6 +69,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	start := strings.Index(script, "NetworkServer:Start(")
 	for _, fragment := range []string{
 		`local hostServerTicket = "abc123"`,
+		`local profileRoot = "http://` + loopbackAddr + "/rcc/" + rccProfileToken("store") + `/"`,
 		`game:GetService("DataStoreService"):SetPersistenceToken("store")`,
 		`local ticket = admittedTicket(player)`,
 		`placeId = 42, serverTicket = hostServerTicket`,
