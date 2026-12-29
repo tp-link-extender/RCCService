@@ -51,6 +51,7 @@ game:GetService("ContentProvider"):SetBaseUrl(url)
 pcall(function() game:SetPlaceID(_PLACE_ID, false) end)
 if _PLACE_ID > 0 then
 	game:SetUniverseId(_PLACE_ID)
+	game:GetService("DataStoreService"):SetPersistenceToken(_PERSISTENCE_TOKEN)
 end
 pcall(function() game:GetService("ChangeHistoryService"):SetEnabled(false) end)
 

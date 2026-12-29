@@ -34,6 +34,11 @@ type orbiter struct {
 	// loopback callback tokens, keyed by hostPingKey or renderPingKey (see pingtoken.go)
 	pingMu sync.Mutex
 	pingTokens map[string]string
+
+	storeMu sync.Mutex
+	stores map[int]*storeJob
+	storeSlots chan struct{}
+	storeReadTimeout time.Duration
 }
 
 const (
@@ -100,10 +105,13 @@ func newOrbiter(cfg config, version string) *orbiter {
 		pending: make(map[int][][]string),
 		added: make(chan struct{}),
 		pingTokens: make(map[string]string),
+		stores: make(map[int]*storeJob),
+		storeSlots: make(chan struct{}, 64),
+		storeReadTimeout: 10*time.Second,
 	}
 }
 
-// loopbackMux is the listener for RCC, bound to 127.0.0.1 only
+// loopbackMux serves hosted RCC and Studio jobs on 127.0.0.1 only.
 func (o *orbiter) loopbackMux() http.Handler {
 	mux := http.NewServeMux()
 
@@ -111,6 +119,10 @@ func (o *orbiter) loopbackMux() http.Handler {
 	mux.HandleFunc("POST /hostping/{id}/{token}", o.hostPingRoute)
 	mux.HandleFunc("POST /validatejoin/{id}/{token}", o.validateJoinRoute)
 	mux.HandleFunc("POST /checkplayers/{id}/{token}", o.checkPlayersRoute)
+	mux.HandleFunc("POST /persistence/{operation}", o.persistenceRoute)
+	mux.HandleFunc("GET /studio/{token}/game/GetAllowedExperimentalFeatures", o.studioFeatures)
+	mux.HandleFunc("GET /studio/{token}/persistence/get", o.persistenceRoute)
+	mux.HandleFunc("POST /studio/{token}/persistence/{operation}", o.persistenceRoute)
 
 	return mux
 }
@@ -148,6 +160,7 @@ func (o *orbiter) shutdown() {
 	}
 	o.gsMu.Unlock()
 
+	o.stopAllStores()
 	for _, s := range studios {
 		s.stop()
 	}

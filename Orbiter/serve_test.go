@@ -20,6 +20,7 @@ var hostPlaceholders = []string{
 	"_PRESENCE_PING",
 	"_HOSTPING_URL",
 	"_SERVER_TICKET",
+	"_PERSISTENCE_TOKEN",
 	"_VALIDATE_JOIN_URL",
 	"_CHECK_PLAYERS_URL",
 }
@@ -34,7 +35,7 @@ func TestComposeHostScriptFailsWhenTheSiteDoes(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	if _, err := o.composeHostScript(42, "tok"); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
+	if _, err := o.composeHostScript(42, "tok", &storeJob{token: "store", launch: "launch"}); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
 		t.Errorf("composeHostScript error = %v, want a fetch serve script error", err)
 	}
 }
@@ -54,7 +55,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	script, err := o.composeHostScript(42, "tok")
+	script, err := o.composeHostScript(42, "tok", &storeJob{token: "store", launch: "launch"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +67,7 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	start := strings.Index(script, "NetworkServer:Start(")
 	for _, fragment := range []string{
 		`local hostServerTicket = "abc123"`,
+		`game:GetService("DataStoreService"):SetPersistenceToken("store")`,
 		`local ticket = admittedTicket(player)`,
 		`placeId = 42, serverTicket = hostServerTicket`,
 		`game:HttpPostAsync(url .. "/api/game/friends", body, "application/json")`,
@@ -93,7 +95,7 @@ func TestHostedPlacesIgnoreLegacyRigHeaders(t *testing.T) {
 
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
-	script, err := o.composeHostScript(42, "tok")
+	script, err := o.composeHostScript(42, "tok", &storeJob{token: "store", launch: "launch"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +113,7 @@ func TestHostedPlacesIgnoreLegacyRigHeaders(t *testing.T) {
 func TestHostScriptConfiguresConsoleBeforeLoadingPlace(t *testing.T) {
 	script := hostScriptFor({
 		Domain: "fallback.dev",
-	}, serveLoadscript, 42, "tok")
+	}, serveLoadscript, 42, "tok", "store")
 	base := strings.Index(script, `local url = "https://mercs.dev"`)
 	configure := strings.Index(script, `game:GetService("ContentProvider"):SetBaseUrl(url)`)
 
@@ -125,7 +127,7 @@ func TestHostScriptEscapesPlaceTicket(t *testing.T) {
 
 	if script := hostScriptFor({
 		Domain: "mercs.dev",
-	}, serve, 42, "tok"); !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42&serverTicket=a%2Bb%26c%3D")`) {
+	}, serve, 42, "tok", "store"); !strings.Contains(script, `game:Load("https://mercs.dev/asset/?id=42&serverTicket=a%2Bb%26c%3D")`) {
 		t.Error("map request did not preserve the encoded ticket")
 	}
 }
@@ -133,7 +135,7 @@ func TestHostScriptEscapesPlaceTicket(t *testing.T) {
 func TestHostScriptFallsBackToDomain(t *testing.T) {
 	if script := hostScriptFor({
 		Domain: "fallback.dev",
-	}, "no url here", 42, "tok"); !strings.Contains(script, `"https://fallback.dev/asset/?id=42"`) {
+	}, "no url here", 42, "tok", "store"); !strings.Contains(script, `"https://fallback.dev/asset/?id=42"`) {
 		t.Errorf("without a serve base, the domain is used")
 	}
 }
@@ -141,7 +143,7 @@ func TestHostScriptFallsBackToDomain(t *testing.T) {
 func TestHostScriptFillsEveryPlaceholder(t *testing.T) {
 	script := hostScriptFor({
 		Domain: "mercs.dev",
-	}, serveLoadscript, 42, "tok")
+	}, serveLoadscript, 42, "tok", "store")
 
 	for _, p := range hostPlaceholders {
 		if strings.Contains(script, p) {
@@ -156,7 +158,7 @@ func TestHostScriptMapNoneSkipsTheMap(t *testing.T) {
 		MapLocation: "none",
 		MapOverride: true,
 	}
-	script := hostScriptFor(cfg, serveLoadscript, 42, "tok")
+	script := hostScriptFor(cfg, serveLoadscript, 42, "tok", "store")
 
 	// the script's own guard, "if _MAP_LOCATION ~= "" then", becomes this once the map is empty
 	if !strings.Contains(script, `if "" ~= "" then`) {
@@ -175,7 +177,7 @@ func TestHostScriptMapOverrideIsVerbatim(t *testing.T) {
 		MapOverride: true,
 	}
 
-	if script := hostScriptFor(cfg, serveLoadscript, 42, "tok"); !strings.Contains(script, `"https://example.com/map.rbxl"`) {
+	if script := hostScriptFor(cfg, serveLoadscript, 42, "tok", "store"); !strings.Contains(script, `"https://example.com/map.rbxl"`) {
 		t.Errorf("the override map is not used verbatim")
 	}
 }
@@ -187,7 +189,7 @@ func TestHostScriptMapOverrideUsesLuaSafeQuoting(t *testing.T) {
 		Domain: "mercs.dev",
 		MapLocation: location,
 		MapOverride: true,
-	}, serveLoadscript, 42, "tok")
+	}, serveLoadscript, 42, "tok", "store")
 	if !strings.Contains(script, "game:Load("+luaQuote(location)+")") {
 		t.Errorf("host script does not carry the Lua-quoted map location:\n%s", script)
 	}
@@ -216,7 +218,7 @@ func TestHostScriptReadsTheBaseFromAnyQuoting(t *testing.T) {
 
 			if script := hostScriptFor({
 				Domain: "fallback.dev",
-			}, line+" "+presence, 42, "tok"); !strings.Contains(script, want) || strings.Contains(script, "fallback.dev") {
+			}, line+" "+presence, 42, "tok", "store"); !strings.Contains(script, want) || strings.Contains(script, "fallback.dev") {
 				t.Errorf("the base URL was not read from %q", line)
 			}
 		})
@@ -229,7 +231,7 @@ Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
 
 	script := hostScriptFor({
 		Domain: "mercs.dev",
-	}, injected, 42, "tok")
+	}, injected, 42, "tok", "store")
 	if strings.Contains(script, "evil.example.com") || strings.Contains(script, "os.execute") {
 		t.Errorf("host script carried an unsafe base URL from the serve script:\n%s", script)
 	}
@@ -242,7 +244,7 @@ Visit:SetPing("https://mercs.dev/game/serverpresence?ticket=abc123", 30)`
 func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 	script := hostScriptFor({
 		Domain: "fallback.dev",
-	}, serveLoadscript, 42, "tok")
+	}, serveLoadscript, 42, "tok", "store")
 	if !strings.Contains(script, `"https://mercs.dev/asset/?id=42&serverTicket=abc123"`) {
 		t.Errorf("map location did not use the serve script's base")
 	}
@@ -259,7 +261,7 @@ func TestHostScriptTakesBaseAndPresenceFromServe(t *testing.T) {
 func TestHostScriptUsesTheLoopbackHostping(t *testing.T) {
 	if script := hostScriptFor({
 		Domain: "mercs.dev",
-	}, serveLoadscript, 42, "tok"); !strings.Contains(script, "http://127.0.0.1:64990/hostping/42/tok") {
+	}, serveLoadscript, 42, "tok", "store"); !strings.Contains(script, "http://127.0.0.1:64990/hostping/42/tok") {
 		t.Errorf("host script does not report to the loopback hostping route")
 	}
 }

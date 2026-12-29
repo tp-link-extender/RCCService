@@ -51,7 +51,7 @@ func (o *orbiter) downloadStudioPlace(id int, dst io.Writer) error {
 
 // Let the Site sign the final local map URL. Older Sites ignore the header
 // and keep their own download URL, so their signed bytes are left intact.
-func (o *orbiter) prepareStudioPlace(exePath string, id int) ([]byte, string, error) {
+func (o *orbiter) prepareStudioPlace(exePath string, id int, store *storeJob) ([]byte, string, error) {
 	f, err := os.CreateTemp(filepath.Join(filepath.Dir(exePath), "content"), "studio-map-*.rbxl")
 	if err != nil {
 		return nil, "", err
@@ -68,7 +68,7 @@ func (o *orbiter) prepareStudioPlace(exePath string, id int) ([]byte, string, er
 
 	name := filepath.Base(f.Name())
 
-	script, err := o.fetchServeScriptForMap(id, name)
+	script, err := o.fetchServeScriptForMap(id, name, store)
 	if err != nil {
 		return nil, "", err
 	}

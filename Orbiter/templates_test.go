@@ -40,6 +40,7 @@ func TestTemplatePlaceholders(t *testing.T) {
 				"_CHECK_PLAYERS_URL",
 				"_HOSTPING_URL",
 				"_MAP_LOCATION",
+				"_PERSISTENCE_TOKEN",
 				"_PLACE_ID",
 				"_PRESENCE_PING",
 				"_SERVER_PORT",

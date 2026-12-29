@@ -79,6 +79,8 @@ func main() {
 
 	Fatal(err, c.InRed("Failed to load necessary gameserver files from Setup domain."))
 
+	Fatal(quietStudioStores(versionPathStart+ver), "Could not secure Studio DataStore logging.")
+
 	o := newOrbiter(cfg, ver)
 
 	setFatalCleanup(o.shutdown)

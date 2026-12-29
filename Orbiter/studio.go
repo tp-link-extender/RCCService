@@ -139,7 +139,15 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	scriptBody, mapPath, err := o.prepareStudioPlace(exePath, id)
+	store := o.startStore(id, true)
+	var started bool
+	defer func() {
+		if !started {
+			o.stopStore(id, store)
+		}
+	}()
+
+	scriptBody, mapPath, err := o.prepareStudioPlace(exePath, id, store)
 	if err != nil {
 		relay.close()
 		return nil, fmt.Errorf("prepare Studio place: %w", err)
@@ -164,6 +172,11 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	}
 
 	server := newGameserver(id, engineStudio, relay)
+	server.stopFn = func() error {
+		o.stopStore(id, store)
+		return nil
+	}
+	started = true
 	server.cmd = cmd
 	server.pid = cmd.Process.Pid
 	server.serveScriptFile = serveFile

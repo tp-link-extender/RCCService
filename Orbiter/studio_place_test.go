@@ -25,6 +25,9 @@ func TestStudioMapHandoff(t *testing.T) {
 
 				switch r.URL.Path {
 				case "/game/4/serve":
+					if r.Header.Get("X-Mercury-Studio-Job") != "studio-test" || r.Header.Get(launchHeader) != "launch-test" {
+						t.Error("missing Studio DataStore job")
+					}
 					name := r.Header.Get("X-Mercury-Studio-Map")
 					if !strings.HasPrefix(name, "studio-map-") || !strings.HasSuffix(name, ".rbxl") {
 						t.Error("invalid name")
@@ -56,7 +59,7 @@ func TestStudioMapHandoff(t *testing.T) {
 
 			o := testOrbiter(t)
 			o.cfg.SiteURL = site.URL
-			script, path, err := o.prepareStudioPlace(exe, 4)
+			script, path, err := o.prepareStudioPlace(exe, 4, &storeJob{token: "studio-test", launch: "launch-test"})
 
 			switch mode {
 			case "local":

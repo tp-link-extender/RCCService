@@ -140,9 +140,11 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 		return nil, err
 	}
 
-	script, err := o.composeHostScript(id, pingToken)
+	store := o.startStore(id, false)
+	script, err := o.composeHostScript(id, pingToken, store)
 	if err != nil {
 		o.dropPingToken(pingKey, pingToken)
+		o.stopStore(id, store)
 		relay.close()
 
 		return nil, err
@@ -154,6 +156,7 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 
 	if err := o.pool.Submit(jobID, "host", o.hostJobSOAP(id, pingToken, script)); err != nil {
 		o.dropPingToken(pingKey, pingToken)
+		o.stopStore(id, store)
 		relay.close()
 
 		return nil, fmt.Errorf("start RCC job: %w", err)
@@ -162,6 +165,7 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	server := newGameserver(id, engineRCC, relay)
 	server.stopFn = func() error {
 		o.dropPingToken(pingKey, pingToken)
+		o.stopStore(id, store)
 		o.pool.CloseJob("host", jobID)
 
 		return nil

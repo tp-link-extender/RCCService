@@ -99,11 +99,11 @@ func luaQuote(s string) string {
 	return b.String()
 }
 
-func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, error) {
-	var headers []string
+func (o *orbiter) fetchServeScriptForMap(id int, studioMap string, store *storeJob) ([]byte, error) {
+	headers := []string{launchHeader, store.launch}
 
 	if studioMap != "" {
-		headers = {"X-Mercury-Studio-Map", studioMap}
+		headers = append(headers, "X-Mercury-Studio-Map", studioMap, "X-Mercury-Studio-Job", store.token)
 	}
 
 	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d/serve", id), nil, headers...)
@@ -119,7 +119,7 @@ func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, erro
 	}
 
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch serve script: status %d: %s", res.StatusCode, string(body))
+		return nil, fmt.Errorf("fetch serve script: status %d", res.StatusCode)
 	}
 
 	if len(body) > maxScriptBytes {
@@ -129,18 +129,13 @@ func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, erro
 	return body, nil
 }
 
-// fetchServeScript gets a place's serve loadscript from the Site, which only gives it out with the key
-func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
-	return o.fetchServeScriptForMap(id, "")
-}
-
 // validateJoinURL is where an RCC host script asks the Orbiter to check a joining player's ticket, with the run's ping token
 func validateJoinURL(id int, token string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/validatejoin/%d/%s", loopbackPort, id, token)
 }
 
 // hostScriptFor fills the host script's placeholders from the config and a serve loadscript
-func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
+func hostScriptFor(cfg config, serve string, id int, pingToken, storeToken string) string {
 	baseURL := cfg.Domain
 
 	// only one of the 2 quote styles' groups can have matched
@@ -176,19 +171,19 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
+	replacer := strings.NewReplacer("_PERSISTENCE_TOKEN", luaQuote(storeToken), "_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
 
 	return replacer.Replace(rccHostScript)
 }
 
 // composeHostScript builds the inline, RCC-safe host script for a place. Most of its parameters come from the Site's serve loadscript, which already has the right domain, map and authentication
-func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
-	serve, err := o.fetchServeScript(id)
+func (o *orbiter) composeHostScript(id int, pingToken string, store *storeJob) (string, error) {
+	serve, err := o.fetchServeScriptForMap(id, "", store)
 	if err != nil {
 		return "", err
 	}
 
-	script := hostScriptFor(o.cfg, string(serve), id, pingToken)
+	script := hostScriptFor(o.cfg, string(serve), id, pingToken, store.token)
 
 	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
 
