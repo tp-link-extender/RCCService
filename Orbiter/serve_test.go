@@ -63,6 +63,19 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 		t.Errorf("composed script does not load the serve script's map")
 	}
 
+	start := strings.Index(script, "NetworkServer:Start(")
+	for _, fragment := range []string{
+		`local hostServerTicket = "abc123"`,
+		`local ticket = admittedTicket(player)`,
+		`placeId = 42, serverTicket = hostServerTicket`,
+		`game:HttpPostAsync(url .. "/api/game/friends", body, "application/json")`,
+		`remote.Parent = game:GetService("RobloxReplicatedStorage")`,
+	} {
+		if i := strings.Index(script, fragment); i < 0 || i >= start {
+			t.Errorf("missing friend service configuration before server start: %s", fragment)
+		}
+	}
+
 	for _, p := range hostPlaceholders {
 		if strings.Contains(script, p) {
 			t.Errorf("%s was left in the composed host script", p)

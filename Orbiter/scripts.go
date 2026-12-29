@@ -206,15 +206,66 @@ end)
 RunService.Heartbeat:connect(processJoinChecks)
 RunService.Heartbeat:connect(checkAdmittedPlayers)
 
-if _PLACE_ID > 0 and hostServerTicket ~= "" then
-	local friends = game:GetService("FriendService")
-	local endpoint = url .. "/api/game/friends?placeId=" .. tostring(_PLACE_ID)
-		.. "&serverTicket=" .. urlEncode(hostServerTicket) .. "&userId=%d"
-	-- Create also fires on acceptance, and Delete also fires on unfriend.
-	friends:SetGetFriendsUrl(endpoint)
-	friends:SetCreateFriendRequestUrl(endpoint .. "&action=request&otherUserId=%d")
-	friends:SetDeleteFriendRequestUrl(endpoint .. "&action=remove&otherUserId=%d")
-	friends:SetEnabled(true)
+local function admittedTicket(player)
+	if player.Parent ~= Players then return nil end
+	for _, entry in ipairs(admittedPlayers) do
+		if entry.player == player then return entry.ticket end
+	end
+end
+
+local function startFriends()
+	local players = game:GetService("Players")
+	local http = game:GetService("HttpService")
+	local remote = Instance.new("RemoteFunction")
+	remote.Name = "MercuryFriends"
+	remote.RobloxLocked = true
+	local busy, nextRead, nextWrite = {}, {}, {}
+	local actions = { sync=true, send=true, accept=true, decline=true, cancel=true, unfriend=true }
+	players.PlayerRemoving:connect(function(player)
+		busy[player], nextRead[player], nextWrite[player] = nil, nil, nil
+	end)
+
+	-- The engine supplies the caller. Never accept an actor id or a ticket from the client.
+	remote.OnServerInvoke = function(player, proof, action, target, version)
+		if type(action) ~= "string" or not actions[action] or type(proof) ~= "string" or #proof ~= 43
+			or type(version) ~= "string" or #version > 64 or type(target) ~= "string" or #target > 21 then
+			return "denied"
+		end
+		local ticket = admittedTicket(player)
+		if not ticket then return "waiting" end
+		local other = "-"
+		if action ~= "sync" then
+			local peer = players:FindFirstChild(target)
+			if not peer or peer == player then return "stale" end
+			other = admittedTicket(peer)
+			if not other then return "stale" end
+		end
+		local cooldown = action == "sync" and nextRead or nextWrite
+		local now = tick()
+		if busy[player] or now < (cooldown[player] or 0) then return "busy" end
+		cooldown[player] = now + (action == "sync" and 1 or 0.75)
+		busy[player] = true
+		local ok, response = ypcall(function()
+			local body = http:JSONEncode({
+				placeId = _PLACE_ID, serverTicket = hostServerTicket, ticket = ticket, proof = proof,
+				target = other, action = action, version = version
+			})
+			return game:HttpPostAsync(url .. "/api/game/friends", body, "application/json")
+		end)
+		busy[player] = nil
+		-- HTTP errors and request data must never be relayed to a player.
+		if not ok or type(response) ~= "string" or admittedTicket(player) ~= ticket then return "offline" end
+		if response == "ok" or response == "full" or response == "stale" or response == "busy"
+			or (action == "sync" and string.sub(response, 1, 3) == "ok\n") then
+			return response
+		end
+		return "offline"
+	end
+	remote.Parent = game:GetService("RobloxReplicatedStorage")
+end
+
+if _PLACE_ID > 0 and hostServerTicket ~= "" and not pcall(startFriends) then
+	print("[Orbiter][RCC]: Friend service unavailable")
 end
 
 NetworkServer:Start(_SERVER_PORT)
