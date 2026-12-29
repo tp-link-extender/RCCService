@@ -4,3 +4,5 @@
 # RCCService binaries must check out byte-for-byte on every platform; line-ending conversion would corrupt them
 *.dll binary
 *.exe binary
+*.mesh binary
+characterR15.rbxm binary

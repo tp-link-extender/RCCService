@@ -1,0 +1,310 @@
+<roblox version="4">
+<Item class="KeyframeSequence" referent="R154"><Properties><string name="Name">climb</string><bool name="Loop">true</bool><token name="Priority">1000</token></Properties>
+<Item class="Keyframe" referent="R17"><Properties><string name="Name">Pose</string><float name="Time">0</float></Properties>
+<Item class="Pose" referent="R16"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R15"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R8"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.994522</R00><R01>0</R01><R02>0.104528</R02><R10>-0.012739</R10><R11>0.992546</R11><R12>0.121202</R12><R20>-0.103749</R20><R21>-0.121869</R21><R22>0.987109</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R1"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R4"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.190809</R11><R12>-0.981627</R12><R20>0</R20><R21>0.981627</R21><R22>0.190809</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R3"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.587785</R11><R12>-0.809017</R12><R20>0</R20><R21>0.809017</R21><R22>0.587785</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R2"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R7"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.891007</R11><R12>-0.45399</R12><R20>0</R20><R21>0.45399</R21><R22>-0.891007</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R6"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.984808</R11><R12>-0.173648</R12><R20>0</R20><R21>0.173648</R21><R22>0.984808</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R5"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R11"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.292372</R11><R12>-0.956305</R12><R20>0</R20><R21>0.956305</R21><R22>0.292372</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R10"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.224951</R11><R12>0.97437</R12><R20>0</R20><R21>-0.97437</R21><R22>0.224951</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R9"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R14"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.999848</R11><R12>-0.017452</R12><R20>0</R20><R21>0.017452</R21><R22>0.999848</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R13"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.987688</R11><R12>0.156434</R12><R20>0</R20><R21>-0.156434</R21><R22>0.987688</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R12"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R34"><Properties><string name="Name">Pose</string><float name="Time">0.125</float></Properties>
+<Item class="Pose" referent="R33"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R32"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R25"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.99726</R00><R01>0</R01><R02>0.07398</R02><R10>-0.009016</R10><R11>0.992546</R11><R12>0.121535</R12><R20>-0.073429</R20><R21>-0.121869</R21><R22>0.989826</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R18"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R21"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.002844</R11><R12>-0.999996</R12><R20>0</R20><R21>0.999996</R21><R22>0.002844</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R20"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.674865</R11><R12>-0.737941</R12><R20>0</R20><R21>0.737941</R21><R22>0.674865</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R19"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R24"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.789759</R11><R12>-0.613418</R12><R20>0</R20><R21>0.613418</R21><R22>-0.789759</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R23"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.959099</R11><R12>-0.283072</R12><R20>0</R20><R21>0.283072</R21><R22>0.959099</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R22"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R28"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.462432</R11><R12>-0.886655</R12><R20>0</R20><R21>0.886655</R21><R22>0.462432</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R27"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.390062</R11><R12>0.920789</R12><R20>0</R20><R21>-0.920789</R21><R22>0.390062</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R26"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R31"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.979771</R11><R12>-0.200123</R12><R20>0</R20><R21>0.200123</R21><R22>0.979771</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R30"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.945755</R11><R12>0.324881</R12><R20>0</R20><R21>-0.324881</R21><R22>0.945755</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R29"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R51"><Properties><string name="Name">Pose</string><float name="Time">0.25</float></Properties>
+<Item class="Pose" referent="R50"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R49"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R42"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.992546</R11><R12>0.121869</R12><R20>0</R20><R21>-0.121869</R21><R22>0.992546</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R35"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R38"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.438371</R11><R12>-0.898794</R12><R20>0</R20><R21>0.898794</R21><R22>-0.438371</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R37"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.848048</R11><R12>-0.529919</R12><R20>0</R20><R21>0.529919</R21><R22>0.848048</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R36"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R41"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.438371</R11><R12>-0.898794</R12><R20>0</R20><R21>0.898794</R21><R22>-0.438371</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R40"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.848048</R11><R12>-0.529919</R12><R20>0</R20><R21>0.529919</R21><R22>0.848048</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R39"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R45"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.798636</R11><R12>-0.601815</R12><R20>0</R20><R21>0.601815</R21><R22>0.798636</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R44"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.731354</R11><R12>0.681998</R12><R20>0</R20><R21>-0.681998</R21><R22>0.731354</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R43"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R48"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.798636</R11><R12>-0.601815</R12><R20>0</R20><R21>0.601815</R21><R22>0.798636</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R47"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.731354</R11><R12>0.681998</R12><R20>0</R20><R21>-0.681998</R21><R22>0.731354</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R46"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R68"><Properties><string name="Name">Pose</string><float name="Time">0.375</float></Properties>
+<Item class="Pose" referent="R67"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R66"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R59"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.99726</R00><R01>0</R01><R02>-0.07398</R02><R10>0.009016</R10><R11>0.992546</R11><R12>0.121535</R12><R20>0.073429</R20><R21>-0.121869</R21><R22>0.989826</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R52"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R55"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.789759</R11><R12>-0.613418</R12><R20>0</R20><R21>0.613418</R21><R22>-0.789759</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R54"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.959099</R11><R12>-0.283072</R12><R20>0</R20><R21>0.283072</R21><R22>0.959099</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R53"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R58"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.002844</R11><R12>-0.999996</R12><R20>0</R20><R21>0.999996</R21><R22>0.002844</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R57"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.674865</R11><R12>-0.737941</R12><R20>0</R20><R21>0.737941</R21><R22>0.674865</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R56"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R62"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.979771</R11><R12>-0.200123</R12><R20>0</R20><R21>0.200123</R21><R22>0.979771</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R61"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.945755</R11><R12>0.324881</R12><R20>0</R20><R21>-0.324881</R21><R22>0.945755</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R60"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R65"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.462432</R11><R12>-0.886655</R12><R20>0</R20><R21>0.886655</R21><R22>0.462432</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R64"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.390062</R11><R12>0.920789</R12><R20>0</R20><R21>-0.920789</R21><R22>0.390062</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R63"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R85"><Properties><string name="Name">Pose</string><float name="Time">0.5</float></Properties>
+<Item class="Pose" referent="R84"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R83"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R76"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.994522</R00><R01>0</R01><R02>-0.104528</R02><R10>0.012739</R10><R11>0.992546</R11><R12>0.121202</R12><R20>0.103749</R20><R21>-0.121869</R21><R22>0.987109</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R69"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R72"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.891007</R11><R12>-0.45399</R12><R20>0</R20><R21>0.45399</R21><R22>-0.891007</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R71"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.984808</R11><R12>-0.173648</R12><R20>0</R20><R21>0.173648</R21><R22>0.984808</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R70"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R75"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.190809</R11><R12>-0.981627</R12><R20>0</R20><R21>0.981627</R21><R22>0.190809</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R74"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.587785</R11><R12>-0.809017</R12><R20>0</R20><R21>0.809017</R21><R22>0.587785</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R73"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R79"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.999848</R11><R12>-0.017452</R12><R20>0</R20><R21>0.017452</R21><R22>0.999848</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R78"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.987688</R11><R12>0.156434</R12><R20>0</R20><R21>-0.156434</R21><R22>0.987688</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R77"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R82"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.292372</R11><R12>-0.956305</R12><R20>0</R20><R21>0.956305</R21><R22>0.292372</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R81"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.224951</R11><R12>0.97437</R12><R20>0</R20><R21>-0.97437</R21><R22>0.224951</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R80"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R102"><Properties><string name="Name">Pose</string><float name="Time">0.625</float></Properties>
+<Item class="Pose" referent="R101"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R100"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R93"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.99726</R00><R01>0</R01><R02>-0.07398</R02><R10>0.009016</R10><R11>0.992546</R11><R12>0.121535</R12><R20>0.073429</R20><R21>-0.121869</R21><R22>0.989826</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R86"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R89"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.789759</R11><R12>-0.613418</R12><R20>0</R20><R21>0.613418</R21><R22>-0.789759</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R88"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.959099</R11><R12>-0.283072</R12><R20>0</R20><R21>0.283072</R21><R22>0.959099</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R87"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R92"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.002844</R11><R12>-0.999996</R12><R20>0</R20><R21>0.999996</R21><R22>0.002844</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R91"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.674865</R11><R12>-0.737941</R12><R20>0</R20><R21>0.737941</R21><R22>0.674865</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R90"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R96"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.979771</R11><R12>-0.200123</R12><R20>0</R20><R21>0.200123</R21><R22>0.979771</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R95"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.945755</R11><R12>0.324881</R12><R20>0</R20><R21>-0.324881</R21><R22>0.945755</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R94"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R99"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.462432</R11><R12>-0.886655</R12><R20>0</R20><R21>0.886655</R21><R22>0.462432</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R98"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.390062</R11><R12>0.920789</R12><R20>0</R20><R21>-0.920789</R21><R22>0.390062</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R97"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R119"><Properties><string name="Name">Pose</string><float name="Time">0.75</float></Properties>
+<Item class="Pose" referent="R118"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R117"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R110"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.992546</R11><R12>0.121869</R12><R20>0</R20><R21>-0.121869</R21><R22>0.992546</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R103"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R106"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.438371</R11><R12>-0.898794</R12><R20>0</R20><R21>0.898794</R21><R22>-0.438371</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R105"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.848048</R11><R12>-0.529919</R12><R20>0</R20><R21>0.529919</R21><R22>0.848048</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R104"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R109"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.438371</R11><R12>-0.898794</R12><R20>0</R20><R21>0.898794</R21><R22>-0.438371</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R108"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.848048</R11><R12>-0.529919</R12><R20>0</R20><R21>0.529919</R21><R22>0.848048</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R107"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R113"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.798636</R11><R12>-0.601815</R12><R20>0</R20><R21>0.601815</R21><R22>0.798636</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R112"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.731354</R11><R12>0.681998</R12><R20>0</R20><R21>-0.681998</R21><R22>0.731354</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R111"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R116"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.798636</R11><R12>-0.601815</R12><R20>0</R20><R21>0.601815</R21><R22>0.798636</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R115"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.731354</R11><R12>0.681998</R12><R20>0</R20><R21>-0.681998</R21><R22>0.731354</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R114"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R136"><Properties><string name="Name">Pose</string><float name="Time">0.875</float></Properties>
+<Item class="Pose" referent="R135"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R134"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R127"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.99726</R00><R01>0</R01><R02>0.07398</R02><R10>-0.009016</R10><R11>0.992546</R11><R12>0.121535</R12><R20>-0.073429</R20><R21>-0.121869</R21><R22>0.989826</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R120"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R123"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.002844</R11><R12>-0.999996</R12><R20>0</R20><R21>0.999996</R21><R22>0.002844</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R122"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.674865</R11><R12>-0.737941</R12><R20>0</R20><R21>0.737941</R21><R22>0.674865</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R121"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R126"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.789759</R11><R12>-0.613418</R12><R20>0</R20><R21>0.613418</R21><R22>-0.789759</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R125"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.959099</R11><R12>-0.283072</R12><R20>0</R20><R21>0.283072</R21><R22>0.959099</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R124"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R130"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.462432</R11><R12>-0.886655</R12><R20>0</R20><R21>0.886655</R21><R22>0.462432</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R129"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.390062</R11><R12>0.920789</R12><R20>0</R20><R21>-0.920789</R21><R22>0.390062</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R128"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R133"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.979771</R11><R12>-0.200123</R12><R20>0</R20><R21>0.200123</R21><R22>0.979771</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R132"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.945755</R11><R12>0.324881</R12><R20>0</R20><R21>-0.324881</R21><R22>0.945755</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R131"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Keyframe" referent="R153"><Properties><string name="Name">End</string><float name="Time">1</float></Properties>
+<Item class="Pose" referent="R152"><Properties><string name="Name">HumanoidRootPart</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R151"><Properties><string name="Name">LowerTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R144"><Properties><string name="Name">UpperTorso</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>0.994522</R00><R01>0</R01><R02>0.104528</R02><R10>-0.012739</R10><R11>0.992546</R11><R12>0.121202</R12><R20>-0.103749</R20><R21>-0.121869</R21><R22>0.987109</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R137"><Properties><string name="Name">Head</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+<Item class="Pose" referent="R140"><Properties><string name="Name">LeftUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.190809</R11><R12>-0.981627</R12><R20>0</R20><R21>0.981627</R21><R22>0.190809</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R139"><Properties><string name="Name">LeftLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.587785</R11><R12>-0.809017</R12><R20>0</R20><R21>0.809017</R21><R22>0.587785</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R138"><Properties><string name="Name">LeftHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R143"><Properties><string name="Name">RightUpperArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>-0.891007</R11><R12>-0.45399</R12><R20>0</R20><R21>0.45399</R21><R22>-0.891007</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R142"><Properties><string name="Name">RightLowerArm</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.984808</R11><R12>-0.173648</R12><R20>0</R20><R21>0.173648</R21><R22>0.984808</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R141"><Properties><string name="Name">RightHand</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R147"><Properties><string name="Name">LeftUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.292372</R11><R12>-0.956305</R12><R20>0</R20><R21>0.956305</R21><R22>0.292372</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R146"><Properties><string name="Name">LeftLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.224951</R11><R12>0.97437</R12><R20>0</R20><R21>-0.97437</R21><R22>0.224951</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R145"><Properties><string name="Name">LeftFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+<Item class="Pose" referent="R150"><Properties><string name="Name">RightUpperLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.999848</R11><R12>-0.017452</R12><R20>0</R20><R21>0.017452</R21><R22>0.999848</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R149"><Properties><string name="Name">RightLowerLeg</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>0.987688</R11><R12>0.156434</R12><R20>0</R20><R21>-0.156434</R21><R22>0.987688</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+<Item class="Pose" referent="R148"><Properties><string name="Name">RightFoot</string><CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame><float name="Weight">1</float></Properties>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</Item>
+</roblox>

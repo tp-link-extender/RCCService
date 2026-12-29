@@ -17,6 +17,7 @@ import (
 var (
 	reBaseURL = regexp.MustCompile(`["']https://["']\s*\.\.\s*(?:"([^"]+)"|'([^']+)')`) // the serve loadscript joins this to the Site's Domain, with the quotes and spacing its minifier left
 	rePresenceURL = regexp.MustCompile(`[a-z]+://[^"'\s]+/game/serverpresence\?ticket=[^"'\s]+`)
+	r15UsernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{3,21}$`)
 	hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 )
 
@@ -99,7 +100,7 @@ func luaQuote(s string) string {
 	return b.String()
 }
 
-func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, error) {
+func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, string, error) {
 	var headers []string
 
 	if studioMap != "" {
@@ -108,29 +109,35 @@ func (o *orbiter) fetchServeScriptForMap(id int, studioMap string) ([]byte, erro
 
 	res, err := o.siteRequest(context.Background(), http.MethodGet, fmt.Sprintf("/game/%d/serve", id), nil, headers...)
 	if err != nil {
-		return nil, fmt.Errorf("fetch serve script: %w", err)
+		return nil, "", fmt.Errorf("fetch serve script: %w", err)
 	}
 
 	defer res.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxScriptBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read serve script: %w", err)
+		return nil, "", fmt.Errorf("read serve script: %w", err)
 	}
 
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch serve script: status %d: %s", res.StatusCode, string(body))
+		return nil, "", fmt.Errorf("fetch serve script: status %d: %s", res.StatusCode, string(body))
 	}
 
 	if len(body) > maxScriptBytes {
-		return nil, fmt.Errorf("serve script exceeds %d MiB", maxScriptBytes>>20)
+		return nil, "", fmt.Errorf("serve script exceeds %d MiB", maxScriptBytes>>20)
 	}
 
-	return body, nil
+	// Only the authenticated Site can designate a tester. A legacy place-wide
+	// rig header, a missing name or a local Studio job keeps everyone on R6.
+	tester := res.Header.Get("X-Mercury-R15-Username")
+	if id <= 0 || !r15UsernamePattern.MatchString(tester) {
+		tester = ""
+	}
+	return body, tester, nil
 }
 
 // fetchServeScript gets a place's serve loadscript from the Site, which only gives it out with the key
-func (o *orbiter) fetchServeScript(id int) ([]byte, error) {
+func (o *orbiter) fetchServeScript(id int) ([]byte, string, error) {
 	return o.fetchServeScriptForMap(id, "")
 }
 
@@ -140,7 +147,7 @@ func validateJoinURL(id int, token string) string {
 }
 
 // hostScriptFor fills the host script's placeholders from the config and a serve loadscript
-func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
+func hostScriptFor(cfg config, serve string, id int, pingToken string, tester string) string {
 	baseURL := cfg.Domain
 
 	// only one of the 2 quote styles' groups can have matched
@@ -176,19 +183,19 @@ func hostScriptFor(cfg config, serve string, id int, pingToken string) string {
 	}
 
 	// a single-pass replacer, so a substituted value is never rescanned for placeholders
-	replacer := strings.NewReplacer("_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
+	replacer := strings.NewReplacer("_R15_TEST_USERNAME", luaQuote(tester), "_BASE_URL", baseURL, "_PLACE_ID", strconv.Itoa(id), "_MAP_LOCATION", luaQuote(mapLocation), "_SERVER_PORT", strconv.Itoa(idToPort(id)), "_PRESENCE_PING", presenceLine, "_HOSTPING_URL", hostpingURL(id, pingToken), "_VALIDATE_JOIN_URL", validateJoinURL(id, pingToken), "_CHECK_PLAYERS_URL", checkPlayersURL(id, pingToken), "_SERVER_TICKET", luaQuote(serverTicket))
 
 	return replacer.Replace(rccHostScript)
 }
 
 // composeHostScript builds the inline, RCC-safe host script for a place. Most of its parameters come from the Site's serve loadscript, which already has the right domain, map and authentication
 func (o *orbiter) composeHostScript(id int, pingToken string) (string, error) {
-	serve, err := o.fetchServeScript(id)
+	serve, tester, err := o.fetchServeScript(id)
 	if err != nil {
 		return "", err
 	}
 
-	script := hostScriptFor(o.cfg, string(serve), id, pingToken)
+	script := hostScriptFor(o.cfg, string(serve), id, pingToken, tester)
 
 	Log(c.InBlue(fmt.Sprintf("[compose] %d - host script ready (%d chars)", id, len(script))))
 

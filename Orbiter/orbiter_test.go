@@ -434,7 +434,7 @@ func TestFetchServeScriptRejectsOversizedBody(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	if _, err := o.fetchServeScript(4); err == nil || !strings.Contains(err.Error(), "exceeds 8 MiB") {
+	if _, _, err := o.fetchServeScript(4); err == nil || !strings.Contains(err.Error(), "exceeds 8 MiB") {
 		t.Fatalf("fetchServeScript error = %v, want oversized script error", err)
 	}
 }
@@ -459,7 +459,7 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	body, err := o.fetchServeScript(4)
+	body, _, err := o.fetchServeScript(4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 		t.Errorf("request = (%q, %q)", gotAuth, gotPath)
 	}
 
-	if _, err := o.fetchServeScript(5); err == nil {
+	if _, _, err := o.fetchServeScript(5); err == nil {
 		t.Errorf("a 403 from the Site was not an error")
 	}
 }

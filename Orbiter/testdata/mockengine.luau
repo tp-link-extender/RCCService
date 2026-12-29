@@ -34,6 +34,7 @@ local Players = {
 	PlayerRemoving = signal(),
 	GetPlayers = function() return present end,
 	SetAbuseReportUrl = function() end,
+	SetR15TestUsername = function(self, name) self.r15Tester = name end,
 }
 
 local function leave(player)
@@ -44,10 +45,11 @@ local function leave(player)
 	Players.PlayerRemoving:fire(player)
 end
 
-local function join(userId, ticket)
+local function join(userId, ticket, username)
 	local player = {
 		userId = userId,
-		Name = "user" .. userId,
+		Name = username or "user" .. userId,
+		ConfirmR15Test = function(self) self.approved = true end,
 		CharacterAppearance = "http://site/fetch?id=1&joinTicket=" .. ticket,
 		Parent = Players,
 		Kick = leave,
@@ -114,12 +116,16 @@ function RunService.Run()
 	assert(#checks == 0, "checked an empty server")
 
 	-- 2 clients of user 1, one of which has been replaced, and a refused player
-	join(1, "old-1")
-	join(1, "new_1")
-	join(2, "bob")
-	join(3, "refused")
+	assert(Players.r15Tester == "taskmanager")
+	local first = join(1, "old-1", "taskmanager")
+	local second = join(1, "new_1", "taskmanager")
+	local other = join(2, "bob", "taskmanager2")
+	local refused = join(3, "refused", "taskmanager")
+	assert(not first.approved and not second.approved, "approved before validating")
 	advance(1)
 	expectPlayers(1, 1, 2)
+	assert(first.approved and second.approved, "tester did not receive R15")
+	assert(not other.approved and not refused.approved, "unapproved player received R15")
 
 	advance(15)
 	local sent = sentTickets(checks[#checks])
