@@ -49,15 +49,8 @@ local url = "https://_BASE_URL"
 -- LogService uses this URL to check console permissions on the Site.
 game:GetService("ContentProvider"):SetBaseUrl(url)
 pcall(function() game:SetPlaceID(_PLACE_ID, false) end)
-local r15Tester = _R15_TEST_USERNAME
 if _PLACE_ID > 0 then
 	game:SetUniverseId(_PLACE_ID)
-	if r15Tester ~= "" then
-		-- Older RCC builds keep R6 until the server update is installed.
-		if not pcall(function() Players:SetR15TestUsername(r15Tester) end) then
-			r15Tester = ""
-		end
-	end
 end
 pcall(function() game:GetService("ChangeHistoryService"):SetEnabled(false) end)
 
@@ -142,9 +135,6 @@ local function processJoinChecks()
 				table.remove(pendingJoins, i)
 				local username = player.Name
 				if validateJoin(player, ticket, username) then
-					if r15Tester ~= "" and username == r15Tester and player.Parent == Players and player.Name == username then
-						player:ConfirmR15Test()
-					end
 					-- a malformed ticket would have every check refused, and would need escaping in JSON
 					if #ticket <= 64 and not string.find(ticket, "[^%w_%-]") then
 						table.insert(admittedPlayers, { player = player, ticket = ticket })

@@ -30,7 +30,7 @@ func TestHostScriptRemovesPlayers(t *testing.T) {
 
 	script := hostScriptFor({
 		Domain: "mercs.dev",
-	}, serveLoadscript, 42, "tok", "taskmanager")
+	}, serveLoadscript, 42, "tok")
 	path := filepath.Join(t.TempDir(), "host.luau")
 
 	if err := os.WriteFile(path, []byte(mockEngine+script), 0o600); err != nil {

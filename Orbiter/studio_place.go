@@ -68,7 +68,7 @@ func (o *orbiter) prepareStudioPlace(exePath string, id int) ([]byte, string, er
 
 	name := filepath.Base(f.Name())
 
-	script, _, err := o.fetchServeScriptForMap(id, name)
+	script, err := o.fetchServeScriptForMap(id, name)
 	if err != nil {
 		return nil, "", err
 	}
