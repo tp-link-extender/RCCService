@@ -369,6 +369,10 @@ func TestCloseWhileStartingStopsTheServer(t *testing.T) {
 		actions = append(actions, strings.TrimPrefix(call.action, "http://roblox.com/"))
 
 		mu.Unlock()
+		if call.action == "http://roblox.com/CloseJob" {
+			w.Write([]byte(closeReply))
+			return
+		}
 		w.Write([]byte("ok"))
 	})
 	inst.kind = "host"
@@ -710,6 +714,10 @@ func TestPrivateRoutesNeedTheKey(t *testing.T) {
 			method: "DELETE",
 			path: "/gameserver/5",
 		},
+		{
+			method: "DELETE",
+			path: "/gameserver/5/drain",
+		},
 	} {
 		if rec := serve(mux, route.method, route.path, ""); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a bearer = %d, want 401", route.method, route.path, rec.Code)
@@ -908,6 +916,8 @@ func TestStartWaitsForTheClosingServer(t *testing.T) {
 	pool, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
 		if strings.HasSuffix(call.action, "CloseJob") {
 			time.Sleep(300 * time.Millisecond)
+			w.Write([]byte(closeReply))
+			return
 		}
 
 		w.Write([]byte("ok"))

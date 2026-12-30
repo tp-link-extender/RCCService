@@ -26,6 +26,7 @@ type orbiter struct {
 	gsMu sync.Mutex
 	servers map[int]*gameserver
 	starting map[int]*gameserverStart // ids with a start in progress
+	draining map[int]bool // blocks starts until the purge shutdown has been verified
 	pending map[int][][]string // statuses that arrived before their server was registered
 	added chan struct{} // closed and replaced whenever a server is registered
 	stopping bool // set once the Orbiter is shutting down, when nothing new may start
@@ -95,6 +96,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 		},
 		servers: make(map[int]*gameserver),
 		starting: make(map[int]*gameserverStart),
+		draining: make(map[int]bool),
 		pending: make(map[int][][]string),
 		added: make(chan struct{}),
 		pingTokens: make(map[string]string),
@@ -224,6 +226,7 @@ func (o *orbiter) privateMux() http.Handler {
 	mux.HandleFunc("GET /gameservers", o.requireKey(o.listRoute))
 	mux.HandleFunc("PUT /gameserver/{id}", o.requireKey(o.startRoute))
 	mux.HandleFunc("DELETE /gameserver/{id}", o.requireKey(o.closeRoute))
+	mux.HandleFunc("DELETE /gameserver/{id}/drain", o.requireKey(o.drainRoute))
 
 	return mux
 }

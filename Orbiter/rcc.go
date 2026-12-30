@@ -32,6 +32,7 @@ type (
 		pid int
 		child *exec.Cmd
 		restarts int
+		exited bool // host process exit observed, guarded by pool.mu
 	}
 
 	// pool owns the RCC instances and the jobs running on them
@@ -45,6 +46,7 @@ type (
 		mu sync.Mutex
 		jobs map[string]*job
 		instances []*rccInstance
+		unconfirmed map[string]*rccInstance // host jobs without a CloseJob acknowledgement
 		reserved map[int]struct{}
 		stop chan struct{}
 		shutdownOnce sync.Once
@@ -56,6 +58,7 @@ type (
 		renderFinished bool // terminal callback received, guarded by pool.mu
 		stopRenew chan struct{}
 		stopOnce, closeOnce sync.Once
+		closeErr error
 	}
 )
 
@@ -259,10 +262,10 @@ func (p *pool) removeJob(j *job) {
 }
 
 // CloseJob sends a CloseJob request to the job's instance and frees its slot. Closing an unknown job does nothing
-func (p *pool) CloseJob(kind, id string) {
+func (p *pool) CloseJob(kind, id string) error {
 	j := p.getJob(kind, id)
 	if j == nil {
-		return
+		return nil
 	}
 
 	j.closeOnce.Do(func() {
@@ -271,7 +274,7 @@ func (p *pool) CloseJob(kind, id string) {
 		instance := p.instanceOf(j)
 		if instance != nil {
 			// the job's slot is freed below whether the close lands or not
-			p.closeJobOn(instance, id)
+			j.closeErr = p.closeJobOn(context.Background(), instance, id)
 			instance.mu.Lock()
 			delete(instance.jobs, id)
 			instance.mu.Unlock()
@@ -280,6 +283,8 @@ func (p *pool) CloseJob(kind, id string) {
 		p.removeJob(j)
 		p.idleShutdown(instance)
 	})
+
+	return j.closeErr
 }
 
 // freeRenderJob frees a render job's slot. Host jobs are closed with CloseJob
@@ -463,6 +468,17 @@ func (p *pool) run(i *rccInstance) {
 			}
 		}
 
+		if i.kind == "host" {
+			p.mu.Lock()
+			i.exited = true
+			for id, instance := range p.unconfirmed {
+				if instance == i {
+					delete(p.unconfirmed, id)
+				}
+			}
+			p.mu.Unlock()
+		}
+
 		i.mu.Lock()
 		// only render instances restart themselves; a host instance that stopped is finished. It's marked dead along with losing its jobs, so it can't be given another one in between
 		if i.kind != "render" {
@@ -570,6 +586,11 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 	key := jobKey(kind, id)
 
+	if kind == "host" && p.unconfirmed[id] != nil {
+		p.mu.Unlock()
+		return errors.New("previous RCC job shutdown is unconfirmed")
+	}
+
 	if _, exists := p.jobs[key]; exists {
 		p.mu.Unlock()
 		return errors.New("job " + id + " already exists")
@@ -660,19 +681,17 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 	// on a fault the job doesn't count as active, so fail undoes the submit
 	if err != nil {
-		err = fail(err)
-
 		// without a fault RCC may still have started the job, or be about to. Render jobs expire by themselves
 		if kind == "host" && !errors.Is(err, errSOAPFault) && instance.isAlive() {
-			p.closeJobOn(instance, id)
+			p.closeJobOn(context.Background(), instance, id)
 		}
 
-		return err
+		return fail(err)
 	}
 
 	// an explicit close or a lost job leaves an orphan to clean up
 	if !active {
-		p.closeJobOn(instance, id)
+		p.closeJobOn(context.Background(), instance, id)
 		return fail(errors.New("job " + id + " was closed before it started"))
 	}
 

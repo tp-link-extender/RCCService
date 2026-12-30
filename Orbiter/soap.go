@@ -1,7 +1,8 @@
 package main
 
 import (
-	"errors"
+	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,12 +42,16 @@ func readAndCloseBody(body io.ReadCloser, limit int64) ([]byte, error) {
 
 // postSOAP sends a SOAP body to an instance and returns its response. On a fault the response is still returned, alongside an error wrapping errSOAPFault.
 func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
+	return p.postSOAPContext(context.Background(), port, action, body)
+}
+
+func (p *pool) postSOAPContext(ctx context.Context, port int, action, body string) ([]byte, error) {
 	req, err := newSOAPRequest(port, action, body)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := p.client.Do(req)
+	res, err := p.client.Do(req.WithContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("send request to RCCService: %w", err)
 	}
@@ -60,18 +65,46 @@ func (p *pool) postSOAP(port int, action, body string) ([]byte, error) {
 		return response, fmt.Errorf("%w: %s", errSOAPFault, response)
 	}
 
+	if res.StatusCode != http.StatusOK {
+		return response, fmt.Errorf("RCCService returned HTTP %d", res.StatusCode)
+	}
+
 	return response, nil
 }
 
-// closeJobOn sends a CloseJob request to an instance, logging a refusal or failure. This RCC build only implements CloseJob (CloseJobEx doesn't exist on it)
-func (p *pool) closeJobOn(instance *rccInstance, id string) {
+// Releasing a pool slot does not prove that the engine stopped the job. Keep failed closes until a retry succeeds or the process exits.
+func (p *pool) closeJobOn(ctx context.Context, instance *rccInstance, id string) error {
 	const method = "CloseJob"
 
 	body := strings.ReplaceAll(closeTemplate, "_TASK_ID", xmlText.Replace(id))
 
-	if response, err := p.postSOAP(instance.port, "http://roblox.com/"+method, body); errors.Is(err, errSOAPFault) {
-		Log(c.InRed(fmt.Sprintf("RCCService rejected close of job %s: %s", id, string(response))))
-	} else if err != nil {
+	response, err := p.postSOAPContext(ctx, instance.port, "http://roblox.com/"+method, body)
+	if err == nil {
+		var reply struct {
+			XMLName xml.Name `xml:"Envelope"`
+			Closed *struct{} `xml:"Body>CloseJobResponse"`
+		}
+		if xml.Unmarshal(response, &reply) != nil || reply.Closed == nil {
+			err = fmt.Errorf("missing RCC CloseJob acknowledgement for job %s", id)
+		}
+	}
+
+	if err != nil {
 		Log(c.InRed(fmt.Sprintf("Failed to close job %s: %s", id, err.Error())))
 	}
+
+	if instance.kind == "host" {
+		p.mu.Lock()
+		if err != nil && !instance.exited {
+			if p.unconfirmed == nil {
+				p.unconfirmed = make(map[string]*rccInstance)
+			}
+			p.unconfirmed[id] = instance
+		} else if p.unconfirmed[id] == instance {
+			delete(p.unconfirmed, id)
+		}
+		p.mu.Unlock()
+	}
+
+	return err
 }

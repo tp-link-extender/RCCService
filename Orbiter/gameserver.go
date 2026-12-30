@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ type (
 		relay *udpRelay
 		cmd *exec.Cmd // studio only
 		stopFn func() error
+		stopErr error // published by closing done
 		serveScriptFile, // studio only, the private temp file its -script argument loads
 		studioMapFile string // studio only, the private temp copy of its place file, empty when Studio downloads it
 		players playerCheck // RCC only
@@ -144,13 +146,17 @@ func (g *gameserver) stop() {
 	g.setStatus(Closed)
 	g.stopOnce.Do(func() {
 		if g.stopFn != nil {
-			if err := g.stopFn(); err != nil {
-				Log(c.InRed(fmt.Sprintf("[close] %d failed to close RCC job: %s", g.id, err.Error())))
-			}
+			g.stopErr = g.stopFn()
 		}
 
 		if g.cmd != nil && g.cmd.Process != nil {
-			g.cmd.Process.Kill()
+			if err := g.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				g.stopErr = errors.Join(g.stopErr, err)
+			}
+		}
+
+		if g.stopErr != nil {
+			Log(c.InRed(fmt.Sprintf("[close] %d shutdown failed: %v", g.id, g.stopErr)))
 		}
 
 		g.removeStudioFiles()

@@ -125,6 +125,14 @@ func (o *orbiter) track(s *gameserver, id int) {
 		// studio servers exit for themselves
 		if err := s.cmd.Wait(); err != nil {
 			Log(c.InRed(fmt.Sprintf("[track] %d process - exited with error %s", id, err.Error())))
+			if s.cmd.ProcessState == nil {
+				// Keep even a cancelled start visible to drains if the OS cannot confirm exit.
+				s.stop()
+				o.gsMu.Lock()
+				o.servers[id] = s
+				o.gsMu.Unlock()
+				return
+			}
 		} else {
 			Log(c.InYellow(fmt.Sprintf("[track] %d process - exited normally", id)))
 		}
@@ -137,6 +145,6 @@ func (o *orbiter) track(s *gameserver, id int) {
 	s.stop()
 	// again now that Studio has exited, as Windows won't remove files that it still had open when it was killed
 	s.removeStudioFiles()
-	o.removeServer(id, s)
 	close(s.gone)
+	o.removeServer(id, s)
 }

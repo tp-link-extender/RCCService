@@ -825,7 +825,9 @@ func TestCloseJobFaultStillFreesSlot(t *testing.T) {
 	inst.kind = "host"
 
 	addTestJob(p, inst, "host", "h1")
-	p.CloseJob("host", "h1")
+	if err := p.CloseJob("host", "h1"); err == nil {
+		t.Fatal("RCC fault reported as a successful close")
+	}
 
 	if p.getJob("host", "h1") != nil {
 		t.Errorf("a faulted close left the job in the pool")
@@ -848,7 +850,7 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 		calls = append(calls, call)
 
 		mu.Unlock()
-		w.Write([]byte("ok"))
+		w.Write([]byte(closeReply))
 	})
 	inst.kind = "host"
 
@@ -859,7 +861,9 @@ func TestCloseJobSendsCloseAndFreesSlot(t *testing.T) {
 		t.Fatalf("closing an unknown job sent %d requests", len(calls))
 	}
 	mu.Unlock()
-	p.CloseJob("host", "h1")
+	if err := p.CloseJob("host", "h1"); err != nil {
+		t.Fatal(err)
+	}
 	mu.Lock()
 
 	defer mu.Unlock()
@@ -1027,6 +1031,7 @@ func TestSubmitTimeoutClosesTheJobOnASharedInstance(t *testing.T) {
 	p, inst := testPoolWithRCC(t, func(w http.ResponseWriter, call soapCall) {
 		if call.action == "http://roblox.com/CloseJob" {
 			closed <- call.body
+			w.Write([]byte(closeReply))
 
 			return
 		}
@@ -1177,6 +1182,8 @@ func TestSubmitClosedWhileStartingClosesStartedJob(t *testing.T) {
 					events = append(events, "close")
 
 					mu.Unlock()
+					w.Write([]byte(closeReply))
+					return
 				}
 
 				w.Write([]byte("ok"))
@@ -1223,6 +1230,10 @@ func TestSubmitHostJobRenewsLease(t *testing.T) {
 			renewals.Add(1)
 		}
 
+		if call.action == "http://roblox.com/CloseJob" {
+			w.Write([]byte(closeReply))
+			return
+		}
 		w.Write([]byte("ok"))
 	})
 	p.instances[0].kind = "host"

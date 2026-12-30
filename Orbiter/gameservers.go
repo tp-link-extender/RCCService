@@ -24,6 +24,14 @@ func (o *orbiter) abandonStart(id int) {
 	defer o.gsMu.Unlock()
 
 	if start := o.starting[id]; start != nil {
+		// A replacement can time out before its predecessor has actually exited.
+		if old := start.previous; old != nil && old.id == id {
+			select {
+			case <-old.gone:
+			default:
+				o.servers[id] = old
+			}
+		}
 		close(start.done)
 		delete(o.starting, id)
 	}
@@ -167,9 +175,7 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	server.stopFn = func() error {
 		o.dropPingToken(pingKey, pingToken)
 		o.stopStore(id, store)
-		o.pool.CloseJob("host", jobID)
-
-		return nil
+		return o.pool.CloseJob("host", jobID)
 	}
 
 	return server, nil
@@ -267,6 +273,10 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 
 	if o.stopping {
 		return false, errors.New("the Orbiter is shutting down")
+	}
+
+	if o.draining[id] {
+		return false, errors.New("the gameserver is draining")
 	}
 
 	var previous *gameserver
@@ -511,6 +521,12 @@ func (o *orbiter) startRoute(w http.ResponseWriter, r *http.Request) {
 		Log(c.InRed("[start] " + err.Error()))
 		writeError(w, http.StatusConflict, err.Error())
 
+		return
+	}
+
+	if err := o.pool.confirmHostStopped(r.Context(), id, true); err != nil {
+		o.abandonStart(id)
+		writeError(w, http.StatusConflict, "previous host has not stopped")
 		return
 	}
 

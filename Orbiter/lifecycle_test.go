@@ -213,6 +213,10 @@ func runFakeRCC() {
 		case 1:
 			w.Write([]byte("<SOAP-ENV:Fault/>"))
 		default:
+			if r.Header.Get("SOAPAction") == "http://roblox.com/CloseJob" {
+				w.Write([]byte(closeReply))
+				return
+			}
 			w.Write([]byte("ok"))
 		}
 	}))
