@@ -94,6 +94,7 @@ end
 
 --[[ Initialization/Setup ]]--
 local function createTouchGuiContainer()
+	PlayerGui = LocalPlayer:WaitForChild('PlayerGui')
 	if TouchGui then TouchGui:Destroy() end
 	
 	-- Container for all touch device guis
@@ -181,11 +182,16 @@ if IsTouchDevice then
 			if CurrentControlModule then
 				CurrentControlModule:Disable()
 			end
-			setJumpModule(isJumpEnabled)
+			setJumpModule(false)
 			CurrentControlModule = newModuleToEnable
-			if CurrentControlModule and not IsModalEnabled then
-				CurrentControlModule:Enable()
-				if isJumpEnabled then TouchJumpModule:Enable() end
+			if CurrentControlModule then
+				if TouchGui.Parent ~= PlayerGui or TouchControlFrame.Parent ~= TouchGui or PlayerGui.Parent ~= LocalPlayer then
+					createTouchGuiContainer()
+				end
+				if not IsModalEnabled then
+					CurrentControlModule:Enable()
+					if isJumpEnabled then TouchJumpModule:Enable() end
+				end
 			end
 		end
 	end
@@ -374,7 +380,7 @@ end
 
 local lastInputType = nil
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild('PlayerGui')
+local PlayerGui = nil
 local IsTouchDevice = UserInputService.TouchEnabled
 local UserMovementMode = IsTouchDevice and GameSettings.TouchMovementMode or GameSettings.ComputerMovementMode
 local DevMovementMode = IsTouchDevice and LocalPlayer.DevTouchMovementMode or LocalPlayer.DevComputerMovementMode
@@ -474,28 +480,31 @@ function setClickToMove()
 	end
 end
 
+--[[ Initialization/Setup ]]--
+local function createTouchGuiContainer()
+	PlayerGui = LocalPlayer:WaitForChild('PlayerGui')
+	if TouchGui then TouchGui:Destroy() end
+
+	-- Container for all touch device guis
+	TouchGui = Instance.new('ScreenGui')
+	TouchGui.Name = "TouchGui"
+	TouchGui.Parent = PlayerGui
+
+	TouchControlFrame = Instance.new('Frame')
+	TouchControlFrame.Name = "TouchControlFrame"
+	TouchControlFrame.Size = UDim2.new(1, 0, 1, 0)
+	TouchControlFrame.BackgroundTransparency = 1
+	TouchControlFrame.Parent = TouchGui
+
+	ThumbstickModule:Create(TouchControlFrame)
+	DPadModule:Create(TouchControlFrame)
+	ThumbpadModule:Create(TouchControlFrame)
+	TouchJumpModule:Create(TouchControlFrame)
+end
+
 ControlModules.Touch = {}
 ControlModules.Touch.Current = nil
-ControlModules.Touch.LocalPlayerChangedCon = nil
-ControlModules.Touch.GameSettingsChangedCon = nil
 
-function ControlModules.Touch:RefreshControlStyle()
-	ControlModules.Touch.Current:Disable()
-	setJumpModule(false)
-	TouchJumpModule:Disable()
-	
-	ControlModules.Touch:Enable()
-end
-function ControlModules.Touch:DisconnectEvents()
-	if ControlModules.Touch.LocalPlayerChangedCon then
-		ControlModules.Touch.LocalPlayerChangedCon:disconnect()
-		ControlModules.Touch.LocalPlayerChangedCon = nil
-	end
-	if ControlModules.Touch.GameSettingsChangedCon then
-		ControlModules.Touch.GameSettingsChangedCon:disconnect()
-		ControlModules.Touch.GameSettingsChangedCon = nil
-	end
-end
 function ControlModules.Touch:Enable()
 	DevMovementMode = LocalPlayer.DevTouchMovementMode
 	IsUserChoice = DevMovementMode == Enum.DevTouchMovementMode.UserChoice
@@ -503,41 +512,24 @@ function ControlModules.Touch:Enable()
 		UserMovementMode = GameSettings.TouchMovementMode
 	end
 		
-	local newModuleToEnable = getTouchModule()
-	if newModuleToEnable then
+	self.Current = getTouchModule()
+	if self.Current then
+		-- PlayerGui can be cleared while tap-to-move has no visible buttons.
+		if not TouchGui or TouchGui.Parent ~= PlayerGui or TouchControlFrame.Parent ~= TouchGui
+			or PlayerGui.Parent ~= LocalPlayer then
+			createTouchGuiContainer()
+		end
 		setClickToMove()
+		self.Current:Enable()
 		setJumpModule(isJumpEnabled)
-		
-		newModuleToEnable:Enable()
-		ControlModules.Touch.Current = newModuleToEnable
-
-		ControlModules.Touch:DisconnectEvents()
-		ControlModules.Touch.LocalPlayerChangedCon = LocalPlayer.Changed:connect(function(property)
-			if property == 'DevTouchMovementMode' then
-				ControlModules.Touch:RefreshControlStyle()
-			end
-		end)		
-		
-		ControlModules.Touch.GameSettingsChangedCon = GameSettings.Changed:connect(function(property)
-			if property == 'TouchMovementMode' then
-				ControlModules.Touch:RefreshControlStyle()
-			end
-		end)
-		
-		if isJumpEnabled then TouchJumpModule:Enable() end
 	end
 end
+
 function ControlModules.Touch:Disable()
-	ControlModules.Touch:DisconnectEvents()
-	
-	local newModuleToDisable = getTouchModule()
-	
-	if newModuleToDisable == ThumbstickModule or
-		newModuleToDisable == DPadModule or
-		newModuleToDisable == ThumbpadModule then
-			newModuleToDisable:Disable()
-			setJumpModule(false)
-			TouchJumpModule:Disable()
+	if self.Current then
+		self.Current:Disable()
+		self.Current = nil
+		setJumpModule(false)
 	end
 end
 
@@ -593,45 +585,41 @@ end
 local VehicleController = require(script.MasterControl:WaitForChild('VehicleController'))
 
 
---[[ Initialization/Setup ]]--
-local function createTouchGuiContainer()
-	if TouchGui then TouchGui:Destroy() end
-	
-	-- Container for all touch device guis
-	TouchGui = Instance.new('ScreenGui')
-	TouchGui.Name = "TouchGui"
-	TouchGui.Parent = PlayerGui
-	
-	TouchControlFrame = Instance.new('Frame')
-	TouchControlFrame.Name = "TouchControlFrame"
-	TouchControlFrame.Size = UDim2.new(1, 0, 1, 0)
-	TouchControlFrame.BackgroundTransparency = 1
-	TouchControlFrame.Parent = TouchGui
-	
-	ThumbstickModule:Create(TouchControlFrame)
-	DPadModule:Create(TouchControlFrame)
-	ThumbpadModule:Create(TouchControlFrame)
-	TouchJumpModule:Create(TouchControlFrame)
+--[[ Settings Changed Connections ]]--
+local function refreshTouchControls()
+	-- Click-to-move and Scriptable have no on-screen movement module.
+	-- Keep listening across those modes. When hidden, Enable reads the
+	-- latest settings on resume.
+	if ControlState.Current == ControlModules.Touch then
+		ControlModules.Touch:Disable()
+		ControlModules.Touch:Enable()
+	end
 end
 
---[[ Settings Changed Connections ]]--
 LocalPlayer.Changed:connect(function(property)
-	if lastInputType == Enum.UserInputType.Touch and property == 'DevTouchMovementMode' then
-		ControlState:SwitchTo(ControlModules.Touch)
+	if property == 'DevTouchMovementMode' then
+		refreshTouchControls()
 	elseif UserInputService.KeyboardEnabled and property == 'DevComputerMovementMode' then
 		ControlState:SwitchTo(ControlModules.Keyboard)
 	end
 end)
 
 GameSettings.Changed:connect(function(property)
-	if not IsUserChoice then return end
-	if property == 'TouchMovementMode' or property == 'ComputerMovementMode' then
-		UserMovementMode = GameSettings[property]
-		if property == 'TouchMovementMode' then
+	if property == 'TouchMovementMode' and IsTouchDevice then
+		if LocalPlayer.DevTouchMovementMode ~= Enum.DevTouchMovementMode.UserChoice then return end
+		-- An explicit touch selection supersedes input recorded during respawn.
+		-- The keyboard controller caches a separate developer override.
+		lastInputType = Enum.UserInputType.Touch
+		if UserInputService.ModalEnabled then
+			ControlState:SwitchTo(nil)
+		elseif ControlState.Current == ControlModules.Touch then
+			refreshTouchControls()
+		else
 			ControlState:SwitchTo(ControlModules.Touch)
-		elseif property == 'ComputerMovementMode' then
-			ControlState:SwitchTo(ControlModules.Keyboard)
 		end
+	elseif property == 'ComputerMovementMode' and IsUserChoice then
+		UserMovementMode = GameSettings[property]
+		ControlState:SwitchTo(ControlModules.Keyboard)
 	end
 end)
 
@@ -642,11 +630,16 @@ LocalPlayer.CharacterAdded:connect(function(character)
 	local nextControl = ControlState.Current or lastControlState
 	if UserInputService.TouchEnabled then
 		-- Touch input between removal and spawn can reactivate the old GUI.
-		-- Switch away before rebuilding so SwitchTo enables the new, hidden buttons.
 		if ControlState.Current == ControlModules.Touch then
 			ControlState:SwitchTo(nil)
 		end
-		createTouchGuiContainer()
+		-- Build the new character's buttons only when a mode needs them.
+		-- In tap-to-move this may be well after the respawn GUI reset.
+		if TouchGui then
+			TouchGui:Destroy()
+			TouchGui = nil
+			TouchControlFrame = nil
+		end
 		if not nextControl and lastInputType == Enum.UserInputType.Touch then
 			nextControl = ControlModules.Touch
 		end
@@ -706,10 +699,6 @@ local switchToInputType = function(newLastInputType)
 			lastInputType == Enum.UserInputType.Gamepad4 then
 				ControlState:SwitchTo(ControlModules.Gamepad)
 	end
-end
-
-if IsTouchDevice then
-	createTouchGuiContainer()
 end
 
 MasterControl:Init()
