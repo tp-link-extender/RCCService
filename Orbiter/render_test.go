@@ -332,6 +332,19 @@ func pngB64(t *testing.T, w, h int) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
+func TestAvatarScenePreservesLegacyImages(t *testing.T) {
+	raw := "Completed\n" + pngB64(t, 16, 16) + "\n" + pngB64(t, 16, 16)
+	legacy, err := buildRenderUpdate([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := "{\n\t\"files\": {}\n}"
+	got, err := buildRenderUpdate([]byte(raw + "\n" + scene))
+	if err != nil || !bytes.Equal(got, append(legacy, scene...)) {
+		t.Fatalf("avatar update lost image or scene: %v", err)
+	}
+}
+
 func TestBuildRenderUpdateCompletedScalesImages(t *testing.T) {
 	const prefix = "Completed\n"
 

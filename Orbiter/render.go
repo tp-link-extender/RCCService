@@ -120,7 +120,7 @@ func encodeRenderUpdate(status string, body, head []byte) []byte {
 
 // buildRenderUpdate turns RCC's render callback into the Site's update body
 func buildRenderUpdate(raw []byte) ([]byte, error) {
-	data := strings.Split(string(raw), "\n")
+	data := strings.SplitN(string(raw), "\n", 4)
 	status := data[0]
 
 	switch status {
@@ -163,7 +163,13 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 			return nil, fmt.Errorf("%w: %w", errBadCallback, err)
 		}
 
-		return encodeRenderUpdate(status, body, head), nil
+		update := encodeRenderUpdate(status, body, head)
+		// The optional avatar scene follows the length-delimited PNGs. Older Sites ignore it.
+		if len(data) == 4 && len(data[3]) <= 12<<20 && strings.HasPrefix(data[3], "{") {
+			update = append(update, data[3]...)
+		}
+
+		return update, nil
 	}
 
 	return nil, fmt.Errorf("%w: unknown render status %q", errBadCallback, status)
