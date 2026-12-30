@@ -37,29 +37,23 @@ type (
 const (
 	proto = "udp4"
 	idleTimeout = 35 * time.Second
-
 	// a game's relay listens at its gameserver's port plus this offset
-	proxyOffset = 25000
-
+	proxyOffset = 25_000
 	// relayBufferSize is the largest UDP datagram
-	relayBufferSize = 65535
-
+	relayBufferSize = 65_535
 	// maxRelaySessions caps the clients one relay serves at once. Each costs a socket and a goroutine, and UDP source addresses can be spoofed, so without a cap a flood of fake clients could run the machine out of sockets
 	maxRelaySessions = 256
-
 	// maxSessionsPerIP caps one source address's share of a relay's session table, so one host can't fill it
 	maxSessionsPerIP = 16
-
 	// maxUnconfirmedReplies caps how many gameserver replies reach a client before it has sent a second packet, so a spoofed one-packet source can't be used for unbounded reflection while the RakNet handshake's first reply still gets through
 	maxUnconfirmedReplies = 4
-
 	// relaySessionLogEvery rate-limits per-session relay logs, so a spoofed client flood can't fill the log
 	relaySessionLogEvery = time.Second
 )
 
 // idToPort is the port a gameserver listens on for its place
 func idToPort(id int) int {
-	return 10000 + id%proxyOffset
+	return 10_000 + id%proxyOffset
 }
 
 // close shuts the relay down. Closing its socket ends the loop and every session under it
@@ -187,14 +181,12 @@ func (r *udpRelay) run() {
 
 	deleteSession := func(key string, s *udpSession) {
 		mu.Lock()
-
 		// only remove the session this call owns, as a newer one may have replaced it
 		if sessions[key] == s {
 			delete(sessions, key)
 		}
 		mu.Unlock()
 	}
-
 	// idle sessions are culled until the socket closes
 	done := make(chan struct{})
 	ticker := time.NewTicker(10 * time.Second)
@@ -336,7 +328,6 @@ func (r *udpRelay) run() {
 
 		s.touch()
 	}
-
 	// the socket closed: end every session
 	mu.Lock()
 	for k, s := range sessions {

@@ -67,7 +67,6 @@ func TestExtractVersionEntries(t *testing.T) {
 
 		return &buf
 	}
-
 	// an explicit directory entry is created alongside the file inside it
 	dir := t.TempDir()
 	archive := build(t, {
@@ -145,11 +144,11 @@ func TestExtractVersionLimitedRejectsOversizedAndTooManyEntries(t *testing.T) {
 		t.Errorf("byte-limited extraction = %v, want errExtractTooLarge", err)
 	}
 
-	if err := extractVersionLimited(build(t, "a", "b", "c"), t.TempDir(), 4096, 2); err == nil || !strings.Contains(err.Error(), "more than 2 entries") {
+	if err := extractVersionLimited(build(t, "a", "b", "c"), t.TempDir(), 4_096, 2); err == nil || !strings.Contains(err.Error(), "more than 2 entries") {
 		t.Errorf("entry-limited extraction = %v, want a too many entries error", err)
 	}
 
-	if err := extractVersionLimited(build(t, "a", "b"), t.TempDir(), 4096, 2); err != nil {
+	if err := extractVersionLimited(build(t, "a", "b"), t.TempDir(), 4_096, 2); err != nil {
 		t.Errorf("extraction within both limits failed: %v", err)
 	}
 }

@@ -24,10 +24,8 @@ const (
 	// render pings carry base64 images, so they're far bigger than scripts
 	maxPingBytes = 64 << 20
 	maxScriptBytes = 8 << 20
-
 	// source images are resized before forwarding; cap decoded pixels to bound memory use
-	maxRenderImagePixels = 16 * 1024 * 1024
-
+	maxRenderImagePixels = 16 * 1_024 * 1_024
 	// the sizes the Site's render images are scaled to
 	bodyResolution = 420
 	headResolution = 150
@@ -36,10 +34,8 @@ const (
 var (
 	// xmlText escapes text going into the SOAP templates, so a < or & in a script or ID can't break (or add to) the envelope
 	xmlText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-
 	// errTooLarge marks a body over its size limit (413)
 	errTooLarge = errors.New("request body too large")
-
 	// errBadCallback marks a callback body that can't be used (400)
 	errBadCallback = errors.New("bad callback body")
 )
@@ -81,7 +77,6 @@ func compressRenderImages(bodyB64 string, headB64 *string) (body, head []byte, e
 		bodyBuf, headBuf bytes.Buffer
 		bodyErr, headErr error
 	)
-
 	// the two are compressed concurrently into their own buffers, so their order can't mix
 	wg.Go(func() {
 		bodyErr = compressImage(bodyB64, bodyResolution, &bodyBuf)
@@ -143,7 +138,7 @@ func buildRenderUpdate(raw []byte) ([]byte, error) {
 		}
 
 		cfg, err := png.DecodeConfig(bytes.NewReader(body))
-		if err != nil || cfg.Width != 1280 || cfg.Height != 720 {
+		if err != nil || cfg.Width != 1_280 || cfg.Height != 720 {
 			return nil, fmt.Errorf("%w: expected a 1280x720 PNG", errBadCallback)
 		}
 
@@ -341,7 +336,6 @@ func (o *orbiter) renderStartRoute(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-
 	// a render that never calls back loses its slot after renderSlotTimeout, and its token with it
 	time.AfterFunc(renderSlotTimeout, func() {
 		o.dropPingToken(pingKey, pingToken)

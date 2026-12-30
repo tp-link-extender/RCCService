@@ -14,7 +14,7 @@ func TestStudioMapHandoff(t *testing.T) {
 	for _, mode := range []string{"local", "legacy", "denied", "html"} {
 		t.Run(mode, func(t *testing.T) {
 			exe := testStudioPath(t)
-			place := []byte("<roblox version=\"4\"></roblox>")
+			place := []byte(`<roblox version="4"></roblox>`)
 			site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer "+testKey {
 					t.Error("missing key")
@@ -28,6 +28,7 @@ func TestStudioMapHandoff(t *testing.T) {
 					if r.Header.Get("X-Mercury-Studio-Job") != "studio-test" || r.Header.Get(launchHeader) != "launch-test" {
 						t.Error("missing Studio DataStore job")
 					}
+
 					name := r.Header.Get("X-Mercury-Studio-Map")
 					if !strings.HasPrefix(name, "studio-map-") || !strings.HasSuffix(name, ".rbxl") {
 						t.Error("invalid name")
@@ -59,7 +60,10 @@ func TestStudioMapHandoff(t *testing.T) {
 
 			o := testOrbiter(t)
 			o.cfg.SiteURL = site.URL
-			script, path, err := o.prepareStudioPlace(exe, 4, &storeJob{token: "studio-test", launch: "launch-test"})
+			script, path, err := o.prepareStudioPlace(exe, 4, {
+				token: "studio-test",
+				launch: "launch-test",
+			})
 
 			switch mode {
 			case "local":

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-var placeholderPattern = regexp.MustCompile(`_[A-Z][A-Z0-9_]*`)
+var placeholderPattern = regexp.MustCompile("_[A-Z][A-Z0-9_]*")
 
 // templatePlaceholders lists the distinct placeholders a template carries, sorted
 func templatePlaceholders(template string) (found []string) {
@@ -30,12 +30,21 @@ func TestTemplatePlaceholders(t *testing.T) {
 		template string
 		want []string
 	}{
-		"close.xml": {closeTemplate, {"_TASK_ID"}},
-		"host.xml": {hostTemplate, {"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"}},
-		"hostEpilogue": {hostEpilogue, {"_PING_URL"}},
+		"close.xml": {
+			template: closeTemplate,
+			want: {"_TASK_ID"},
+		},
+		"host.xml": {
+			template: hostTemplate,
+			want: {"_EXPIRATION", "_HOST_SCRIPT", "_TASK_ID"},
+		},
+		"hostEpilogue": {
+			template: hostEpilogue,
+			want: {"_PING_URL"},
+		},
 		"rccHostScript": {
-			rccHostScript,
-			{
+			template: rccHostScript,
+			want: {
 				"_BASE_URL",
 				"_CHECK_PLAYERS_URL",
 				"_HOSTPING_URL",
@@ -50,8 +59,14 @@ func TestTemplatePlaceholders(t *testing.T) {
 				"_VALIDATE_JOIN_URL",
 			},
 		},
-		"render.xml": {renderTemplate, {"_RENDER_SCRIPT", "_TASK_ID"}},
-		"renew.xml": {renewTemplate, {"_RENEW_SECONDS", "_TASK_ID"}},
+		"render.xml": {
+			template: renderTemplate,
+			want: {"_RENDER_SCRIPT", "_TASK_ID"},
+		},
+		"renew.xml": {
+			template: renewTemplate,
+			want: {"_RENEW_SECONDS", "_TASK_ID"},
+		},
 	}
 
 	for name, tc := range cases {

@@ -25,9 +25,7 @@ type (
 		stopFn func() error
 		serveScriptFile, // studio only, the private temp file its -script argument loads
 		studioMapFile string // studio only, the private temp copy of its place file, empty when Studio downloads it
-
 		players playerCheck // RCC only
-
 		done, // closed once the server has been stopped
 		gone chan struct{} // closed once its tracker has finished with it, so its ports are free
 		stopOnce sync.Once
@@ -55,20 +53,15 @@ type (
 )
 
 const (
-	exeName = `MercuryStudioBeta.exe`
-
+	exeName = "MercuryStudioBeta.exe"
 	// how long a tracker waits for an RCC job's ready signal
 	rccReadyTimeout = 120 * time.Second
-
 	// how long a start waits for the place's previous server to finish closing
 	closeTimeout = 10 * time.Second
-
 	// a hosted RCC server is only stopped once the engine has been silent this long. Its heartbeat arrives about every 30 seconds
 	rccGracePeriod = 90 * time.Second
-
 	// how long a start waits for the place's port to be free, as a killed Studio can take a moment to let go of it
 	portFreeTimeout = 3 * time.Second
-
 	// how many statuses are held for a place that's still starting
 	maxPendingStatuses = 16
 )
@@ -92,96 +85,96 @@ func CheckServerUp(port int) bool {
 }
 
 // info reads what the Site's list needs
-func (s *gameserver) info() gameserverInfo {
-	s.mu.Lock()
+func (g *gameserver) info() gameserverInfo {
+	g.mu.Lock()
 
-	defer s.mu.Unlock()
+	defer g.mu.Unlock()
 
 	return {
-		Pid: s.pid,
-		StartTime: s.startTime,
-		Status: s.state,
+		Pid: g.pid,
+		StartTime: g.startTime,
+		Status: g.state,
 	}
 }
 
-func (s *gameserver) lastPushTime() time.Time {
-	s.mu.Lock()
+func (g *gameserver) lastPushTime() time.Time {
+	g.mu.Lock()
 
-	defer s.mu.Unlock()
+	defer g.mu.Unlock()
 
-	return s.lastPush
+	return g.lastPush
 }
 
 // setStatus moves the server to next, and reports false once the server is closed, which never reopens
-func (s *gameserver) setStatus(next Status) bool {
-	s.mu.Lock()
+func (g *gameserver) setStatus(next Status) bool {
+	g.mu.Lock()
 
-	defer s.mu.Unlock()
+	defer g.mu.Unlock()
 
-	if s.state == Closed {
+	if g.state == Closed {
 		return false
 	}
 
-	Log(fmt.Sprintf("[status] %d changed: %d -> %d", s.id, s.state, next))
+	Log(fmt.Sprintf("[status] %d changed: %d -> %d", g.id, g.state, next))
 
-	s.state = next
+	g.state = next
 
 	if next == Starting || next == Running {
-		s.lastPush = time.Now() // covers statuses that constitute liveliness
+		g.lastPush = time.Now() // covers statuses that constitute liveliness
 	}
 
-	close(s.changed)
+	close(g.changed)
 
-	s.changed = make(chan struct{})
+	g.changed = make(chan struct{})
 
 	return true
 }
 
 // status reads the state under the server's lock
-func (s *gameserver) status() Status {
-	s.mu.Lock()
+func (g *gameserver) status() Status {
+	g.mu.Lock()
 
-	defer s.mu.Unlock()
+	defer g.mu.Unlock()
 
-	return s.state
+	return g.state
 }
 
 // stop closes the server: its state moves to Closed, then the process or job, and the relay are shut down. Calling it again only waits for the first call to finish
-func (s *gameserver) stop() {
-	s.setStatus(Closed)
-	s.stopOnce.Do(func() {
-		if s.stopFn != nil {
-			if err := s.stopFn(); err != nil {
-				Log(c.InRed(fmt.Sprintf("[close] %d failed to close RCC job: %s", s.id, err.Error())))
+func (g *gameserver) stop() {
+	g.setStatus(Closed)
+	g.stopOnce.Do(func() {
+		if g.stopFn != nil {
+			if err := g.stopFn(); err != nil {
+				Log(c.InRed(fmt.Sprintf("[close] %d failed to close RCC job: %s", g.id, err.Error())))
 			}
 		}
 
-		if s.cmd != nil && s.cmd.Process != nil {
-			s.cmd.Process.Kill()
+		if g.cmd != nil && g.cmd.Process != nil {
+			g.cmd.Process.Kill()
 		}
 
-		s.removeStudioFiles()
-		s.relay.close()
-		close(s.done)
+		g.removeStudioFiles()
+		g.relay.close()
+		close(g.done)
 	})
 }
 
 // touch records that the engine has pushed something, which proves it's alive
-func (s *gameserver) touch() {
-	s.mu.Lock()
+func (g *gameserver) touch() {
+	g.mu.Lock()
 
-	defer s.mu.Unlock()
+	defer g.mu.Unlock()
 
-	s.lastPush = time.Now()
+	g.lastPush = time.Now()
 }
 
 // watch returns the current state and a channel closed on its next change
-func (s *gameserver) watch() (Status, <-chan struct{}) {
-	s.mu.Lock()
+func (g *gameserver) watch() (Status, <-chan struct{}) {
+	g.mu.Lock()
 
-	defer s.mu.Unlock()
+	defer g.mu.Unlock()
 
-	return s.state, s.changed
+	return g.state, g.changed
 }
 
 func newGameserver(id int, engine string, relay *udpRelay) *gameserver {

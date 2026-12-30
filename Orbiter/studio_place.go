@@ -27,7 +27,7 @@ func (o *orbiter) downloadStudioPlace(id int, dst io.Writer) error {
 	}
 
 	reader := bufio.NewReader(res.Body)
-	header, err := reader.Peek(4096)
+	header, err := reader.Peek(4_096)
 
 	if err != nil && err != io.EOF {
 		return err

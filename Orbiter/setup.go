@@ -58,51 +58,37 @@ type (
 
 const (
 	versionPathStart = "./Versions/version-"
-
 	// setupCompleteMarker is written last, so a directory left behind by an interrupted download isn't mistaken for a finished install
 	setupCompleteMarker = ".setup-complete"
-
 	// maxExtractBytes bounds the decompressed tar stream, so a gzip bomb or runaway setup download can't fill the disk. The 2013 client is around 160 MB, so 2 GiB leaves room for growth without letting a stream run unbounded
 	maxExtractBytes = 2 << 30
-
 	// maxExtractEntries bounds how many tar entries a version archive may hold. The 2013 client has under 1000 entries
 	maxExtractEntries = 10_000
-
 	// maxSetupDownloadBytes bounds the compressed setup download. The 2013 client is around 160 MB extracted, so 512 MiB leaves room for a compressed archive
 	maxSetupDownloadBytes = 512 << 20
-
 	// maxManifestBytes bounds the signed setup manifest response
 	maxManifestBytes = 64 << 10
-
 	// setupAlgorithm is the archive hash algorithm named in setup manifests
 	setupAlgorithm = "sha3-256"
-
 	// setupClientYear is the client year Orbiter installs from the setup domain
 	setupClientYear = "2013"
-
 	// setupRequestTimeout bounds every setup HTTP request, including reading the downloaded archive
 	setupRequestTimeout = 10 * time.Minute
 )
 
 var (
 	// versionPattern matches the client version names the setup domain serves, which double as directory names
-	versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
+	versionPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 	// setupHashPattern matches a lowercase hex SHA3-256 digest
-	setupHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
+	setupHashPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 	//go:embed setup-public.pem
 	setupPublicKeyPEM []byte
-
 	// setupPublicKey verifies setup manifests; tests replace it with an ephemeral key
 	setupPublicKey = mustParseSetupPublicKey(setupPublicKeyPEM)
-
 	// errExtractTooLarge marks a tar stream that read past the extraction byte limit
 	errExtractTooLarge = errors.New("version archive exceeds the extraction byte limit")
-
 	// errSetupDownloadTooLarge marks a setup download that read past its byte limit
 	errSetupDownloadTooLarge = errors.New("setup download exceeds its byte limit")
-
 	// setupClient is the HTTP client used for setup domain requests, with a timeout so a stalled server can't hold the download open forever
 	setupClient = &http.Client{
 		Timeout: setupRequestTimeout,

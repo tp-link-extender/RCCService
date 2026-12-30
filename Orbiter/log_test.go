@@ -7,7 +7,7 @@ import (
 )
 
 func TestLogTimeFormat(t *testing.T) {
-	if got := time.Date(2026, 12, 8, 22, 9, 11, 0, time.UTC).Format(logTimeFormat); got != "2026-12-08 22:09:11" {
+	if got := time.Date(2_026, 12, 8, 22, 9, 11, 0, time.UTC).Format(logTimeFormat); got != "2026-12-08 22:09:11" {
 		t.Errorf("log timestamp = %q, want MercuryCore's 2026-12-08 22:09:11", got)
 	}
 }

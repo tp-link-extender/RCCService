@@ -68,7 +68,7 @@ func installFakeEngines(t *testing.T) {
 // however starts, closes, statuses, and crashes interleave, nothing may be left holding a port, a slot, a token, or a goroutine
 func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
 	const (
-		firstID = 24100
+		firstID = 24_100
 		places = 6
 		rounds = 25
 	)
@@ -90,7 +90,7 @@ func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
 
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
-	o.pool.basePort = 45000
+	o.pool.basePort = 45_000
 	before := runtime.NumGoroutine()
 	private, loopback := o.privateMux(), o.loopbackMux()
 
@@ -189,7 +189,6 @@ func TestGameserverLifecycleLeavesNothingBehind(t *testing.T) {
 	http.DefaultClient.CloseIdleConnections()
 	o.pool.client.CloseIdleConnections()
 	o.site.CloseIdleConnections()
-
 	// trackers of stopped servers notice within half a second
 	waitFor(t, "goroutines to end", func() bool {
 		return runtime.NumGoroutine() <= before+5

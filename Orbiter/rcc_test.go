@@ -169,9 +169,9 @@ func TestFindRCCExe(t *testing.T) {
 func TestKillMarksInstanceDead(t *testing.T) {
 	t.Run("with a pid", func(t *testing.T) {
 		inst := &rccInstance{
-			port: 64989,
+			port: 64_989,
 			alive: true,
-			pid: 424242,
+			pid: 424_242,
 		}
 
 		inst.kill()
@@ -182,7 +182,7 @@ func TestKillMarksInstanceDead(t *testing.T) {
 	})
 	t.Run("with neither process nor pid", func(t *testing.T) {
 		inst := &rccInstance{
-			port: 64989,
+			port: 64_989,
 			alive: true,
 		}
 
@@ -206,7 +206,7 @@ func TestKillMarksInstanceDead(t *testing.T) {
 		defer cmd.Wait()
 
 		inst := &rccInstance{
-			port: 64989,
+			port: 64_989,
 			alive: true,
 			child: cmd,
 		}
@@ -221,7 +221,7 @@ func TestKillMarksInstanceDead(t *testing.T) {
 
 func TestNewSOAPRequest(t *testing.T) {
 	const (
-		port = 12345
+		port = 12_345
 		action = "http://roblox.com/OpenJobEx"
 		body = "<OpenJobEx/>"
 	)
@@ -265,11 +265,11 @@ func TestParsePidOutput(t *testing.T) {
 		}
 	}
 
-	if pid, err := parsePidOutput([]byte("1234\n")); pid != 1234 || err != nil {
+	if pid, err := parsePidOutput([]byte("1234\n")); pid != 1_234 || err != nil {
 		t.Errorf("parsePidOutput(single pid) = %d, %v, want 1234, nil", pid, err)
 	}
 
-	if pid, err := parsePidOutput([]byte("1234\n5678\n")); pid != 1234 || err != nil {
+	if pid, err := parsePidOutput([]byte("1234\n5678\n")); pid != 1_234 || err != nil {
 		t.Errorf("parsePidOutput(several pids) = %d, %v, want the first, 1234, nil", pid, err)
 	}
 
@@ -279,7 +279,7 @@ func TestParsePidOutput(t *testing.T) {
 }
 
 func TestRCCArgv(t *testing.T) {
-	argv := rccArgv(exePathParent, 64989)
+	argv := rccArgv(exePathParent, 64_989)
 
 	if joined := strings.Join(argv, " "); !strings.Contains(joined, exePathParent) || !strings.Contains(joined, "-Console 64989") {
 		t.Errorf("argv = %v, want the RCC exe with -Console 64989", argv)
@@ -394,7 +394,7 @@ func testInstance(port int, kind string, alive bool, jobs int) *rccInstance {
 
 func TestIdleShutdownNeverKillsAnInstanceWithAJob(t *testing.T) {
 	for range 500 {
-		inst := testInstance(64989, "host", true, 0)
+		inst := testInstance(64_989, "host", true, 0)
 		p := &pool{
 			maxJobs: 3,
 			jobs: {},
@@ -529,7 +529,7 @@ func TestPickInstanceNeverOverfills(t *testing.T) {
 
 func TestPoolJobBookkeeping(t *testing.T) {
 	newPool := func() (*pool, *rccInstance, *job, *job) {
-		inst := testInstance(64989, "render", true, 0)
+		inst := testInstance(64_989, "render", true, 0)
 		p := &pool{
 			jobs: {},
 			instances: {inst},
@@ -611,13 +611,13 @@ func TestPoolJobBookkeeping(t *testing.T) {
 }
 
 func TestPoolJobIDsDoNotCollideAcrossKinds(t *testing.T) {
-	renderInst := testInstance(64989, "render", true, 0)
-	hostInst := testInstance(64990, "host", true, 0)
+	renderInst := testInstance(64_989, "render", true, 0)
+	hostInst := testInstance(64_990, "host", true, 0)
 	p := &pool{
 		maxJobs: 3,
 		jobs: {},
 		instances: {renderInst, hostInst},
-		reserved: map[int]struct{}{64989: {}, 64990: {}},
+		reserved: map[int]struct{}{64_989: {}, 64_990: {}},
 	}
 	render := addTestJob(p, renderInst, "render", "42")
 	host := addTestJob(p, hostInst, "host", "42")
@@ -658,12 +658,12 @@ func TestPoolShutdownKillsChildInstances(t *testing.T) {
 		done <- cmd.Wait()
 	}()
 
-	inst := testInstance(64989, "render", true, 0)
+	inst := testInstance(64_989, "render", true, 0)
 	inst.child = cmd
 	p := &pool{
 		jobs: {},
 		instances: {inst},
-		reserved: map[int]struct{}{64989: {}},
+		reserved: map[int]struct{}{64_989: {}},
 		stop: make(chan struct{}),
 	}
 
@@ -708,8 +708,8 @@ func TestSubmitStopsWaitingForADeadInstance(t *testing.T) {
 	}
 }
 
-func (r *testReadCloser) Close() error {
-	r.closed = true
+func (c *testReadCloser) Close() error {
+	c.closed = true
 
 	return nil
 }
@@ -727,7 +727,6 @@ func TestAllocPortSkipsReservedAndInUse(t *testing.T) {
 		basePort: base,
 		reserved: {},
 	}
-
 	// base is held by ln, so allocation must move past it and remember where it landed
 	port, err := p.allocPort()
 	if err != nil {
@@ -1131,7 +1130,6 @@ func TestRenewLoopStopsOnFault(t *testing.T) {
 	waitFor(t, "the first renewal", func() bool {
 		return renewals.Load() == 1
 	})
-
 	// the loop returned on the fault, so the next tick sends nothing more
 	time.Sleep(650 * time.Millisecond)
 

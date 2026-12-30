@@ -29,10 +29,8 @@ type config struct {
 const (
 	engineStudio = "studio" // 2013 Studio hosted gameservers
 	engineRCC = "rcc" // gameservers hosted as jobs on RCCService instances
-
 	modeDirect = "direct" // the RCC instance is a child process of the Orbiter
 	modeDetached = "detached" // launched like a manual start and tracked by pid (Windows)
-
 	minKeyLength = 16
 )
 
@@ -47,7 +45,7 @@ func addrPort(addr string) (int, error) {
 	}
 
 	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
+	if err != nil || port < 1 || port > 65_535 {
 		return 0, errors.New("port must be between 1 and 65535")
 	}
 
@@ -84,7 +82,6 @@ func loadConfig(lookup func(string) (string, bool)) (config, error) {
 
 		return strings.TrimSpace(v)
 	}
-
 	// str returns a required value, recording the first problem found
 	str := func(name string) string {
 		v := get(name)
@@ -94,7 +91,6 @@ func loadConfig(lookup func(string) (string, bool)) (config, error) {
 
 		return v
 	}
-
 	// intVar returns a required integer of at least minimum
 	intVar := func(name string, minimum int) int {
 		v := str(name)

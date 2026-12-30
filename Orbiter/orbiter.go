@@ -22,7 +22,6 @@ type orbiter struct {
 	version string
 	pool *pool
 	site *http.Client
-
 	// gameservers, keyed by place id. gsMu guards the maps and the channel below, and is taken before any gameserver's own mutex, never after
 	gsMu sync.Mutex
 	servers map[int]*gameserver
@@ -34,36 +33,29 @@ type orbiter struct {
 	// loopback callback tokens, keyed by hostPingKey or renderPingKey (see pingtoken.go)
 	pingMu sync.Mutex
 	pingTokens map[string]string
-
 	storeMu sync.Mutex
 	stores map[int]*storeJob
-	storeSlots chan struct{}
-	profileSlots chan struct{}
+	storeSlots, profileSlots chan struct{}
 	storeReadTimeout time.Duration
 }
 
 const (
-	loopbackPort = 64990 // RCC scripts, on this machine only
-	privatePort = 64991 // the Site
-	publicPort = 64992 // browsers, in dev only; production serves gs.{DOMAIN} on 443
-
+	loopbackPort = 64_990 // RCC scripts, on this machine only
+	privatePort = 64_991 // the Site
+	publicPort = 64_992 // browsers, in dev only; production serves gs.{DOMAIN} on 443
 	loopbackAddr = "127.0.0.1:64990"
 	defaultPrivateAddr = "127.0.0.1:64991"
 	publicAddr = ":64992"
-
 	// render ids are SurrealDB record ids
 	maxRenderIDLength = 64
-
 	// the callbacks a gameserver sends are a word and maybe a user id, so anything bigger is junk
-	hostStatusLimit = 4096
-
+	hostStatusLimit = 4_096
 	// how long a host ping waits for a server that's still being registered
 	serverWait = 2 * time.Second
 )
 
 var (
-	renderIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,` + strconv.Itoa(maxRenderIDLength) + `}$`)
-
+	renderIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1," + strconv.Itoa(maxRenderIDLength) + "}$")
 	// knownHostStatuses are the statuses hosted gameservers push to the loopback hostping route
 	knownHostStatuses = map[string]bool{
 		"Closed": true,
@@ -109,7 +101,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 		stores: make(map[int]*storeJob),
 		storeSlots: make(chan struct{}, 64),
 		profileSlots: make(chan struct{}, 64),
-		storeReadTimeout: 10*time.Second,
+		storeReadTimeout: 10 * time.Second,
 	}
 }
 
@@ -167,12 +159,11 @@ func (o *orbiter) shutdown() {
 		}
 	}
 	o.gsMu.Unlock()
-
 	o.stopAllStores()
+
 	for _, s := range studios {
 		s.stop()
 	}
-
 	// RCC gameservers end with their instances
 	o.pool.shutdown()
 }

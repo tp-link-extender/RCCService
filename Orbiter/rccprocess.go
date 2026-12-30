@@ -106,7 +106,7 @@ func parsePidOutput(out []byte) (int, error) {
 
 // findPid looks up the pid of the RCCService process running a -Console <port>
 func findPid(port int) (int, error) {
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(port)+`') }).ProcessId`).Output()
+	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "Name='RCCService.exe'" -ErrorAction Stop | Where-Object { $_.CommandLine -match [regex]::Escape('-Console `+strconv.Itoa(port)+"') }).ProcessId").Output()
 	if err != nil {
 		return 0, err
 	}

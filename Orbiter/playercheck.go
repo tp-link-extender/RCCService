@@ -26,16 +26,14 @@ type playerCheck struct {
 const (
 	// maxCheckTickets is the most join tickets one player check may ask about
 	maxCheckTickets = 200
-
 	// maxCheckBytes fits a JSON array of maxCheckTickets, with a space after each comma, and any answer about them
 	maxCheckBytes = maxCheckTickets*(64+4) + 8
-
 	// playerCheckTimeout bounds each question to the Site, as the next one can't be asked until it ends
 	playerCheckTimeout = 10 * time.Second
 )
 
 // joinTicketPattern matches a join ticket
-var joinTicketPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var joinTicketPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 
 // fetchRemovedPlayers asks the Site which of a place's admitted players must be removed, by their join tickets
 func (o *orbiter) fetchRemovedPlayers(id int, tickets []string) (map[string]bool, error) {
@@ -93,31 +91,31 @@ func parseTickets(body []byte) ([]string, bool) {
 }
 
 // answer returns which of tickets the Site last said to remove. It never waits for the Site, and reports whether the caller should ask it again
-func (p *playerCheck) answer(tickets []string) (remove []string, ask bool) {
-	p.mu.Lock()
+func (c *playerCheck) answer(tickets []string) (remove []string, ask bool) {
+	c.mu.Lock()
 
-	defer p.mu.Unlock()
+	defer c.mu.Unlock()
 
 	for _, ticket := range tickets {
-		if p.remove[ticket] {
+		if c.remove[ticket] {
 			remove = append(remove, ticket)
 		}
 	}
 
-	ask = !p.asking
-	p.asking = true
+	ask = !c.asking
+	c.asking = true
 
 	return remove, ask
 }
 
 // update records the Site's answer to the question in flight
-func (p *playerCheck) update(remove map[string]bool) {
-	p.mu.Lock()
+func (c *playerCheck) update(remove map[string]bool) {
+	c.mu.Lock()
 
-	defer p.mu.Unlock()
+	defer c.mu.Unlock()
 
-	p.asking = false
-	p.remove = remove
+	c.asking = false
+	c.remove = remove
 }
 
 // checkPlayersRoute tells an RCC gameserver which of the players it admitted to remove, such as those banned since they joined.
@@ -155,7 +153,6 @@ func (o *orbiter) checkPlayersRoute(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					Log(c.InYellow(fmt.Sprintf("[players] %d could not check for removed players: %s", id, err.Error())))
 				}
-
 				// after a failure there is no answer, so nobody is removed
 				server.players.update(removed)
 			}()

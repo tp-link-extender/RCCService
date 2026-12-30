@@ -10,7 +10,6 @@ import (
 var (
 	// setupLeftovers match what an install that was cut short leaves behind, each up to the size of a whole client
 	setupLeftovers = []string{"Versions/.setup-archive-*", "Versions/version-*.tmp-*"}
-
 	// studioLeftovers match the files made for Studio gameservers. They hold a server ticket and a copy of a place, which may be private
 	studioLeftovers = []string{
 		"Versions/version-*/content/studio-serve-*.lua",

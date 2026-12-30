@@ -24,7 +24,6 @@ Players.PlayerRemoving:connect(function(player)
 		print(("[Orbiter][RCC]: Player %d left and reported"):format(player.userId))
 	end)
 end)`
-
 	// rccHostScript is the RCC-safe host script. IMPORTANT: OpenJobEx script environments don't pump a scheduler on this RCC build - wait() and delay() never resume - so this is entirely inline (see gameserver.txt) and ends with RunService:Run(), which takes over the script forever while pumping everything else (including the reporting code the epilogue prepends)
 	rccHostScript = `print "[Orbiter][RCC]: Starting hosted gameserver..."
 

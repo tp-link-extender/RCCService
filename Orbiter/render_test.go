@@ -55,7 +55,7 @@ func TestEncodeRenderUpdateCompletedLayout(t *testing.T) {
 
 	rest := got[len(prefix):]
 
-	if n := binary.BigEndian.Uint32(rest[0:4]); n != uint32(len(body)) {
+	if n := binary.BigEndian.Uint32(rest[:4]); n != uint32(len(body)) {
 		t.Errorf("body length = %d, want %d", n, len(body))
 	}
 
@@ -77,7 +77,7 @@ func TestEncodeRenderUpdateRendering(t *testing.T) {
 func TestPlaceRender(t *testing.T) {
 	var buf bytes.Buffer
 
-	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1280, 720))); err != nil {
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1_280, 720))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -259,9 +259,9 @@ func TestRestorePingToken(t *testing.T) {
 }
 
 func TestXMLTextEscapes(t *testing.T) {
-	const want string = `a &lt; b &amp;&amp; c &gt; d`
+	const want string = "a &lt; b &amp;&amp; c &gt; d"
 
-	if got := xmlText.Replace(`a < b && c > d`); got != want {
+	if got := xmlText.Replace("a < b && c > d"); got != want {
 		t.Errorf("xmlText = %q, want %q", got, want)
 	}
 }
@@ -275,7 +275,7 @@ func oversizedPNGHeader(width, height int) []byte {
 
 	var data [13]byte
 
-	binary.BigEndian.PutUint32(data[0:4], uint32(width))
+	binary.BigEndian.PutUint32(data[:4], uint32(width))
 	binary.BigEndian.PutUint32(data[4:8], uint32(height))
 
 	data[8] = 8
@@ -343,7 +343,7 @@ func TestBuildRenderUpdateCompletedScalesImages(t *testing.T) {
 	}
 
 	rest := got[len(prefix):]
-	bodyLen := binary.BigEndian.Uint32(rest[0:4])
+	bodyLen := binary.BigEndian.Uint32(rest[:4])
 	headLen := binary.BigEndian.Uint32(rest[4:8])
 
 	if bodyLen == 0 || headLen == 0 {
@@ -546,7 +546,6 @@ func TestRenderPingRouteReportsToSiteAndKeepsSlotWhileRendering(t *testing.T) {
 	if pool.getJob("render", "job1") != j {
 		t.Errorf("a Rendering ping freed the render slot")
 	}
-
 	// a bad callback is refused before the Site is told
 	addTestJob(pool, inst, "render", "job2")
 

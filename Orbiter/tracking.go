@@ -8,7 +8,7 @@ import (
 )
 
 // trackRCCJob monitors a hosted RCC gameserver purely on engine pushes: "Ready" (which promotes the server to Running) and periodic "Heartbeat" pings. The port probe isn't used, since RCC's RakNet bindings aren't reliably checkable with test-bind sockets
-func (o *orbiter) trackRCCJob(s *gameserver, id int) {
+func (*orbiter) trackRCCJob(s *gameserver, id int) {
 	port := idToPort(id)
 
 	Log(c.InBlue(fmt.Sprintf("[track] %d rcc job - (port %05d) waiting for ready signal...", id, port)))
@@ -91,7 +91,6 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 
 		return
 	}
-
 	// The listening Studio has read the script. Remove its server ticket from disk.
 	s.removeStudioFiles()
 	Log(c.InGreen(fmt.Sprintf("[track] %d network - (port %05d) is up and running", id, port)))
@@ -134,10 +133,8 @@ func (o *orbiter) track(s *gameserver, id int) {
 		<-s.done
 		Log(c.InYellow(fmt.Sprintf("[track] %d rcc job - closed", id)))
 	}
-
 	// not just setStatus(Closed): the relay and the job must be released too
 	s.stop()
-
 	// again now that Studio has exited, as Windows won't remove files that it still had open when it was killed
 	s.removeStudioFiles()
 	o.removeServer(id, s)

@@ -18,10 +18,8 @@ const studioStartTimeout = 90 * time.Second
 var (
 	isHungAppWindow = windows.NewLazySystemDLL("user32.dll").NewProc("IsHungAppWindow")
 	studioWindowsFound studioWindows
-
 	// The callback counts into these rather than through a pointer to a local, as Go may move a goroutine's stack while Windows still holds the old address.
 	studioWindowsMu sync.Mutex
-
 	// Register one callback for the lifetime of Orbiter. Never log window titles
 	// or dialog text, which can contain ticket-bearing URLs.
 	countStudioWindows = windows.NewCallback(func(hwnd windows.HWND, _ uintptr) uintptr {

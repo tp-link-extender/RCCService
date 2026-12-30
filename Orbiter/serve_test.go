@@ -37,7 +37,10 @@ func TestComposeHostScriptFailsWhenTheSiteDoes(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	if _, err := o.composeHostScript(42, "tok", &storeJob{token: "store", launch: "launch"}); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
+	if _, err := o.composeHostScript(42, "tok", {
+		token: "store",
+		launch: "launch",
+	}); err == nil || !strings.Contains(err.Error(), "fetch serve script") {
 		t.Errorf("composeHostScript error = %v, want a fetch serve script error", err)
 	}
 }
@@ -57,7 +60,10 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	script, err := o.composeHostScript(42, "tok", &storeJob{token: "store", launch: "launch"})
+	script, err := o.composeHostScript(42, "tok", {
+		token: "store",
+		launch: "launch",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,12 +73,13 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	}
 
 	start := strings.Index(script, "NetworkServer:Start(")
+
 	for _, fragment := range []string{
 		`local hostServerTicket = "abc123"`,
 		`local profileRoot = "http://` + loopbackAddr + "/rcc/" + rccProfileToken("store") + `/"`,
 		`game:GetService("DataStoreService"):SetPersistenceToken("store")`,
-		`local ticket = admittedTicket(player)`,
-		`placeId = 42, serverTicket = hostServerTicket`,
+		"local ticket = admittedTicket(player)",
+		"placeId = 42, serverTicket = hostServerTicket",
 		`game:HttpPostAsync(url .. "/api/game/friends", body, "application/json")`,
 		`remote.Parent = game:GetService("RobloxReplicatedStorage")`,
 	} {
@@ -88,31 +95,6 @@ func TestComposeHostScriptFetchesAndFills(t *testing.T) {
 	}
 }
 
-func TestHostedPlacesIgnoreLegacyRigHeaders(t *testing.T) {
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Mercury-R15-Username", "LegacyTester")
-		w.Header().Set("X-Mercury-Rig", "R15")
-		w.Write([]byte(serveLoadscript))
-	}))
-	defer site.Close()
-
-	o := testOrbiter(t)
-	o.cfg.SiteURL = site.URL
-	script, err := o.composeHostScript(42, "tok", &storeJob{token: "store", launch: "launch"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, forbidden := range []string{"LegacyTester", "R15", "r15Tester"} {
-		if strings.Contains(script, forbidden) {
-			t.Fatalf("unexpected rig override in host script: %s", forbidden)
-		}
-	}
-	universe := strings.Index(script, "game:SetUniverseId(42)")
-	if universe < 0 || strings.Index(script, "game:Load(") <= universe || !strings.Contains(script, "if validateJoin(player, ticket, username) then") {
-		t.Fatal("missing universe setup or join validation")
-	}
-}
-
 func TestHostScriptConfiguresConsoleBeforeLoadingPlace(t *testing.T) {
 	script := hostScriptFor({
 		Domain: "fallback.dev",
@@ -120,7 +102,7 @@ func TestHostScriptConfiguresConsoleBeforeLoadingPlace(t *testing.T) {
 	base := strings.Index(script, `local url = "https://mercs.dev"`)
 	configure := strings.Index(script, `game:GetService("ContentProvider"):SetBaseUrl(url)`)
 
-	if load := strings.Index(script, `game:Load(`); base < 0 || configure <= base || load <= configure {
+	if load := strings.Index(script, "game:Load("); base < 0 || configure <= base || load <= configure {
 		t.Fatal("RCC must set the console permission base URL from the Site before loading the place")
 	}
 }
@@ -162,7 +144,6 @@ func TestHostScriptMapNoneSkipsTheMap(t *testing.T) {
 		MapOverride: true,
 	}
 	script := hostScriptFor(cfg, serveLoadscript, 42, "tok", "store")
-
 	// the script's own guard, "if _MAP_LOCATION ~= "" then", becomes this once the map is empty
 	if !strings.Contains(script, `if "" ~= "" then`) {
 		t.Fatalf("the map guard does not see an empty map location")
@@ -208,7 +189,7 @@ func TestHostScriptReadsTheBaseFromAnyQuoting(t *testing.T) {
 	for name, line := range map[string]string{
 		"minified": `end end game:Shutdown()end local l,m='https://'.."mercs.dev","https://mercs.dev/game/42"`,
 		"minified across lines": "'NetworkServer','https://'..\n\"mercs.dev\",\"https://mercs.dev/game/42\"",
-		"single quotes": `local url='https://'..'mercs.dev'`,
+		"single quotes": "local url='https://'..'mercs.dev'",
 		"source": `local url = "https://" .. "mercs.dev" -- can't use the BaseUrl module`,
 		"with a port": `local l,m='https://'.."mercs.dev:8443",""`,
 	} {
@@ -269,14 +250,57 @@ func TestHostScriptUsesTheLoopbackHostping(t *testing.T) {
 	}
 }
 
+func TestHostedPlacesIgnoreLegacyRigHeaders(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Mercury-R15-Username", "LegacyTester")
+		w.Header().Set("X-Mercury-Rig", "R15")
+		w.Write([]byte(serveLoadscript))
+	}))
+
+	defer site.Close()
+
+	o := testOrbiter(t)
+	o.cfg.SiteURL = site.URL
+
+	script, err := o.composeHostScript(42, "tok", {
+		token: "store",
+		launch: "launch",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, forbidden := range []string{"LegacyTester", "R15", "r15Tester"} {
+		if strings.Contains(script, forbidden) {
+			t.Fatalf("unexpected rig override in host script: %s", forbidden)
+		}
+	}
+
+	if universe := strings.Index(script, "game:SetUniverseId(42)"); universe < 0 || strings.Index(script, "game:Load(") <= universe || !strings.Contains(script, "if validateJoin(player, ticket, username) then") {
+		t.Fatal("missing universe setup or join validation")
+	}
+}
+
 func TestLuaQuoteEscapesForLua51(t *testing.T) {
 	cases := []struct {
 		in, want string
 	}{
-		{"https://example.com/map.rbxl", `"https://example.com/map.rbxl"`},
-		{"https://example.com/café/地図.rbxl", `"https://example.com/café/地図.rbxl"`},
-		{`a"b\c`, `"a\"b\\c"`},
-		{"line1\nline2\ttab\x00nul\x7fdel", `"line1\nline2\ttab\000nul\127del"`},
+		{
+			in: "https://example.com/map.rbxl",
+			want: `"https://example.com/map.rbxl"`,
+		},
+		{
+			in: "https://example.com/café/地図.rbxl",
+			want: `"https://example.com/café/地図.rbxl"`,
+		},
+		{
+			in: `a"b\c`,
+			want: `"a\"b\\c"`,
+		},
+		{
+			in: "line1\nline2\ttab\x00nul\x7fdel",
+			want: `"line1\nline2\ttab\000nul\127del"`,
+		},
 	}
 
 	for _, tc := range cases {

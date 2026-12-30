@@ -42,9 +42,9 @@ func removeServeFile(path string) {
 	}
 }
 
-func (s *gameserver) removeStudioFiles() {
-	removeServeFile(s.serveScriptFile)
-	removeServeFile(s.studioMapFile)
+func (g *gameserver) removeStudioFiles() {
+	removeServeFile(g.serveScriptFile)
+	removeServeFile(g.studioMapFile)
 }
 
 // studioScriptArg wraps a script location in the Lua dofile call Studio's -script argument runs
@@ -140,7 +140,9 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	}
 
 	store := o.startStore(id, true)
+
 	var started bool
+
 	defer func() {
 		if !started {
 			o.stopStore(id, store)

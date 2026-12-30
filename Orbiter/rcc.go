@@ -28,7 +28,6 @@ type (
 		mu sync.Mutex
 		jobs map[string]*job
 		alive, started bool
-
 		// process tracking for the detached spawn mode (used by idle shutdown)
 		pid int
 		child *exec.Cmd
@@ -64,22 +63,16 @@ const (
 	// RCCService.exe sits in the RCCService directory. It is looked for in the working directory first, then in its parent, since the Orbiter is usually run from the Orbiter directory of a checkout, with RCCService beside it
 	exePathHere = "./RCCService/RCCService.exe"
 	exePathParent = "../RCCService/RCCService.exe"
-
 	// how many ports above the base a pool may use for RCC instances
-	portWindow = 10000
-
+	portWindow = 10_000
 	// RCC instances need a while to start listening on their SOAP port
 	rccStartTimeout = 60 * time.Second
-
 	// render jobs expire after 30 seconds in RCC, so a slot whose render never called back is freed a while after that
 	renderSlotTimeout = 60 * time.Second
-
 	// lease renewal is sent with this much time left before a job expires
 	renewAt = 2
-
 	// RCC's SOAP replies are short envelopes, so anything near this is broken
 	maxSOAPResponseBytes = 1 << 20
-
 	// rccProbeTimeout bounds each startup probe of an RCC instance's SOAP port
 	rccProbeTimeout = 5 * time.Second
 )
@@ -87,13 +80,10 @@ const (
 var (
 	// errSOAPFault marks an RCC response carrying a SOAP fault, which this RCC build returns for malformed requests instead of proper HTTP errors
 	errSOAPFault = errors.New("RCCService returned a SOAP fault")
-
 	// rccDLLs are the non-system DLLs RCCService.exe imports from its own folder. A missing or invalid one kills the process at load time, behind a dialog nobody at the machine may see, so spawn checks for them up front
 	rccDLLs = []string{"fmod.dll", "VMProtectSDK32.dll", "msvcp110.dll", "msvcr110.dll", "OPENGL32.dll"}
-
 	// rccSystemDLLs are likewise imported by RCCService.exe, but shipped only with the legacy DirectX runtime rather than in the RCCService folder, and often absent on a modern Windows install. They are checked in the system directories instead.
 	rccSystemDLLs = []string{"d3dx9_43.dll"}
-
 	// rccProbeClient is the client waitForRCC uses, with a timeout so a half-open SOAP port can't block the startup wait forever
 	rccProbeClient = &http.Client{
 		Timeout: rccProbeTimeout,
@@ -178,7 +168,7 @@ func (p *pool) getJob(kind, id string) *job {
 }
 
 // idleShutdown closes an instance if it's a host instance with no active jobs left; the always-on render instance is never shut down this way
-func (p *pool) idleShutdown(instance *rccInstance) {
+func (*pool) idleShutdown(instance *rccInstance) {
 	if instance == nil || instance.kind != "host" {
 		return
 	}
@@ -300,7 +290,6 @@ func (p *pool) freeRenderJob(j *job) {
 
 	if instance := p.instanceOf(j); instance != nil {
 		instance.mu.Lock()
-
 		// only this job's own slot, as a newer job may have taken its id
 		if instance.jobs[j.id] == j {
 			delete(instance.jobs, j.id)
@@ -475,20 +464,16 @@ func (p *pool) run(i *rccInstance) {
 		}
 
 		i.mu.Lock()
-
 		// only render instances restart themselves; a host instance that stopped is finished. It's marked dead along with losing its jobs, so it can't be given another one in between
 		if i.kind != "render" {
 			i.alive = false
 		}
 
 		alive := i.alive
-
 		// a restarted process has to open its SOAP port again before submits can reach it
 		i.started = false
-
 		// Windows may give the old pid to an unrelated process, which a later kill must not stop
 		i.pid = 0
-
 		// if the process stopped, all of its jobs died with it: free them up (renders can be re-requested by the Site, and hosts are culled by the gameserver trackers)
 		lost := make([]*job, 0, len(i.jobs))
 
@@ -511,7 +496,6 @@ func (p *pool) run(i *rccInstance) {
 		i.restarts++
 
 		Log(c.InRed(fmt.Sprintf("RCCService instance on port %d has stopped. Restarting... (#%d)", i.port, i.restarts)))
-
 		// back off on fast failures (a spawn error would otherwise flood restarts)
 		if i.restarts > 3 {
 			if !p.sleep(time.Duration(min(30, i.restarts)) * time.Second) {
@@ -606,7 +590,6 @@ func (p *pool) Submit(id, kind, soap string) error {
 	fail := func(err error) error {
 		if instance != nil {
 			instance.mu.Lock()
-
 			// only this job's own slot, as a newer job may have taken its id
 			if instance.jobs[id] == j {
 				delete(instance.jobs, id)
@@ -616,7 +599,6 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 		j.stopRenewing()
 		p.removeJob(j)
-
 		// an empty host instance is closed rather than reused, so one which has hung can't fail every later start too
 		p.idleShutdown(instance)
 
@@ -696,7 +678,6 @@ func (p *pool) Submit(id, kind, soap string) error {
 
 	Log(c.InBlue(fmt.Sprintf("[submit] %s (%s) on instance port %d - RCC replied: %s", id, kind, instance.port, strings.TrimSpace(string(response)))))
 	Log(c.InGreen(fmt.Sprintf("Job %s (%s) started on instance port %d", id, kind, instance.port)))
-
 	// hosting jobs get their leases renewed, render jobs expire by themselves, and a render that never calls back must not hold its slot forever
 	switch {
 	case kind == "host" && p.renew:

@@ -32,7 +32,7 @@ func (o *orbiter) abandonStart(id int) {
 }
 
 // applyStatus acts on a status pushed by a hosted gameserver. The first line of data is the status. A stop runs in the background, as the engine sends its statuses synchronously, and can't close the job while it's still waiting for this one's response
-func (o *orbiter) applyStatus(s *gameserver, data []string) {
+func (*orbiter) applyStatus(s *gameserver, data []string) {
 	status := data[0]
 
 	// any push from the hosted script proves the engine is alive
@@ -141,6 +141,7 @@ func (o *orbiter) newRCCServer(id int) (*gameserver, error) {
 	}
 
 	store := o.startStore(id, false)
+
 	script, err := o.composeHostScript(id, pingToken, store)
 	if err != nil {
 		o.dropPingToken(pingKey, pingToken)
@@ -299,7 +300,6 @@ func (o *orbiter) reserveStart(id int) (bool, error) {
 
 		return false, nil
 	}
-
 	// a closed server which is still being torn down must not take the new server's statuses
 	delete(o.servers, id)
 

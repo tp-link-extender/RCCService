@@ -51,11 +51,11 @@ func TestHostJobSOAPDoesNotRescanScript(t *testing.T) {
 }
 
 func TestIDToPortAndRelayOffset(t *testing.T) {
-	if got := idToPort(1); got != 10001 {
+	if got := idToPort(1); got != 10_001 {
 		t.Errorf("idToPort(1) = %d", got)
 	}
 
-	if got := idToPort(25000 + 7); got != 10007 {
+	if got := idToPort(25_000 + 7); got != 10_007 {
 		t.Errorf("ids wrap at proxyOffset: idToPort = %d", got)
 	}
 }
@@ -65,12 +65,42 @@ func TestKeyMatches(t *testing.T) {
 		name, key, header string
 		want bool
 	}{
-		{"correct bearer", testKey, "Bearer " + testKey, true},
-		{"wrong bearer", testKey, "Bearer nope", false},
-		{"no header", testKey, "", false},
-		{"no Bearer prefix", testKey, testKey, false},
-		{"unset key matches nothing", "", "Bearer ", false},
-		{"unset key vs empty bearer", "", "Bearer", false},
+		{
+			name: "correct bearer",
+			key: testKey,
+			header: "Bearer " + testKey,
+			want: true,
+		},
+		{
+			name: "wrong bearer",
+			key: testKey,
+			header: "Bearer nope",
+			want: false,
+		},
+		{
+			name: "no header",
+			key: testKey,
+			header: "",
+			want: false,
+		},
+		{
+			name: "no Bearer prefix",
+			key: testKey,
+			header: testKey,
+			want: false,
+		},
+		{
+			name: "unset key matches nothing",
+			key: "",
+			header: "Bearer ",
+			want: false,
+		},
+		{
+			name: "unset key vs empty bearer",
+			key: "",
+			header: "Bearer",
+			want: false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -256,7 +286,7 @@ func testOrbiter(t *testing.T) *orbiter {
 		Domain: "mercs.dev",
 		SiteURL: "http://site.invalid",
 		MaxJobsPerRCC: 3,
-		RCCBasePort: 64989,
+		RCCBasePort: 64_989,
 		DefaultEngine: engineRCC,
 		RCCSpawn: modeDirect,
 	}
@@ -370,7 +400,7 @@ func TestCloseWhileStartingStopsTheServer(t *testing.T) {
 		t.Errorf("PUT closed during its start = %d, want 409; body: %s", rec.Code, rec.Body.String())
 	}
 
-	if server, start := o.streamServer(24001); server != nil || start != nil {
+	if server, start := o.streamServer(24_001); server != nil || start != nil {
 		t.Errorf("a server closed during its start is still tracked")
 	}
 
@@ -388,7 +418,7 @@ func TestConcurrentPortCollidingStartsClaimOnce(t *testing.T) {
 		o := testOrbiter(t)
 		results := make(chan bool, 2)
 
-		for _, id := range []int{9, 25009} {
+		for _, id := range []int{9, 25_009} {
 			go func() {
 				claimed, _ := o.reserveStart(id)
 				results <- claimed
@@ -434,7 +464,9 @@ func TestFetchServeScriptRejectsOversizedBody(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	if _, err := o.fetchServeScriptForMap(4, "", &storeJob{launch: "launch"}); err == nil || !strings.Contains(err.Error(), "exceeds 8 MiB") {
+	if _, err := o.fetchServeScriptForMap(4, "", {
+		launch: "launch",
+	}); err == nil || !strings.Contains(err.Error(), "exceeds 8 MiB") {
 		t.Fatalf("fetchServeScript error = %v, want oversized script error", err)
 	}
 }
@@ -447,7 +479,7 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 		gotPath = r.URL.Path
 
 		if r.URL.Path == "/game/4/serve" {
-			w.Write([]byte("local url = \"https://\" .. \"mercs.dev\""))
+			w.Write([]byte(`local url = "https://" .. "mercs.dev"`))
 			return
 		}
 
@@ -459,7 +491,9 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 	o := testOrbiter(t)
 	o.cfg.SiteURL = site.URL
 
-	body, err := o.fetchServeScriptForMap(4, "", &storeJob{launch: "launch"})
+	body, err := o.fetchServeScriptForMap(4, "", {
+		launch: "launch",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +506,9 @@ func TestFetchServeScriptSendsKeyAndFailsOnError(t *testing.T) {
 		t.Errorf("request = (%q, %q)", gotAuth, gotPath)
 	}
 
-	if _, err := o.fetchServeScriptForMap(5, "", &storeJob{launch: "launch"}); err == nil {
+	if _, err := o.fetchServeScriptForMap(5, "", {
+		launch: "launch",
+	}); err == nil {
 		t.Errorf("a 403 from the Site was not an error")
 	}
 }
@@ -512,7 +548,6 @@ func TestHostPingRejectsUnknownStatus(t *testing.T) {
 	o := testOrbiter(t)
 	token, _ := o.issuePingToken(hostPingKey(5))
 	rec := serve(o.loopbackMux(), "POST", "/hostping/5/"+token, "")
-
 	// an empty body is an empty status, which is unknown
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("hostping with no status = %d, want 400", rec.Code)
@@ -659,10 +694,22 @@ func TestPrivateRoutesNeedTheKey(t *testing.T) {
 	for _, route := range []struct {
 		method, path string
 	}{
-		{"POST", "/render/r1"},
-		{"GET", "/gameservers"},
-		{"PUT", "/gameserver/5"},
-		{"DELETE", "/gameserver/5"},
+		{
+			method: "POST",
+			path: "/render/r1",
+		},
+		{
+			method: "GET",
+			path: "/gameservers",
+		},
+		{
+			method: "PUT",
+			path: "/gameserver/5",
+		},
+		{
+			method: "DELETE",
+			path: "/gameserver/5",
+		},
 	} {
 		if rec := serve(mux, route.method, route.path, ""); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a bearer = %d, want 401", route.method, route.path, rec.Code)
@@ -820,7 +867,7 @@ func TestStartRejectsPortCollidingGameserver(t *testing.T) {
 		t.Fatalf("PUT for a port-colliding id = %d, want 409; body: %s", rec.Code, rec.Body.String())
 	}
 
-	if _, exists := o.servers[25005]; exists {
+	if _, exists := o.servers[25_005]; exists {
 		t.Errorf("a port-colliding start registered a gameserver")
 	}
 
@@ -884,7 +931,7 @@ func TestStartWaitsForTheClosingServer(t *testing.T) {
 		t.Fatalf("first start = %d; %s", rec.Code, rec.Body)
 	}
 
-	server, _ := o.gameserverByID(24002)
+	server, _ := o.gameserverByID(24_002)
 
 	go server.stop()
 
@@ -1057,7 +1104,7 @@ func TestUnauthorizedBodyIsJSON(t *testing.T) {
 
 	var body map[string]string
 	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || body["error"] == "" {
-		t.Fatalf("body = %q, want {\"error\": ...}", rec.Body.String())
+		t.Fatalf(`body = %q, want {"error": ...}`, rec.Body.String())
 	}
 
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {

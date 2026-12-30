@@ -20,7 +20,6 @@ import (
 const (
 	// httpIdleTimeout closes idle keep-alive connections that aren't carrying a status stream
 	httpIdleTimeout = 60 * time.Second
-
 	// maxHTTPHeaderBytes bounds request headers on the Orbiter's listeners
 	maxHTTPHeaderBytes = 64 << 10
 )
@@ -78,7 +77,6 @@ func main() {
 	ver, err := LoadFromSetup(cfg.SetupDomain)
 
 	Fatal(err, c.InRed("Failed to load necessary gameserver files from Setup domain."))
-
 	Fatal(quietStudioStores(versionPathStart+ver), "Could not secure Studio DataStore logging.")
 
 	o := newOrbiter(cfg, ver)
@@ -105,7 +103,6 @@ func main() {
 	private, err := net.Listen("tcp", cfg.PrivateAddr)
 
 	Fatal(err, "Failed to bind the Site listener on "+cfg.PrivateAddr+".")
-
 	// only once the ports are bound, as they show that no other Orbiter is running and using these files
 	removeLeftovers(studioLeftovers)
 	Log(c.InPurple("Starting RCCService..."))

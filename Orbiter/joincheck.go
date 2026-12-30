@@ -31,11 +31,15 @@ func (o *orbiter) validateJoinRoute(w http.ResponseWriter, r *http.Request) {
 	// Capture the launch before checking the ping token. A replacement
 	// starting after authentication cannot lend its launch to this request.
 	o.storeMu.Lock()
+
 	job := o.stores[id]
+
 	o.storeMu.Unlock()
+
 	if !o.requirePingToken(w, r, hostPingKey(id)) {
 		return
 	}
+
 	if job == nil || job.studio || job.ctx.Err() != nil {
 		writeJoinResult(w, false)
 		return
@@ -43,10 +47,10 @@ func (o *orbiter) validateJoinRoute(w http.ResponseWriter, r *http.Request) {
 
 	query := r.URL.Query()
 	values := url.Values{
-		"ticket":   {query.Get("ticket")},
-		"userId":   {query.Get("userId")},
+		"ticket": {query.Get("ticket")},
+		"userId": {query.Get("userId")},
 		"username": {query.Get("username")},
-		"placeId":  {strconv.Itoa(id)},
+		"placeId": {strconv.Itoa(id)},
 	}
 
 	res, err := o.siteRequest(r.Context(), http.MethodGet, "/api/game/validatejoin?"+values.Encode(), nil, launchHeader, job.launch)

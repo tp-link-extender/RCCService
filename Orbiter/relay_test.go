@@ -27,7 +27,7 @@ func TestCheckServerUpReportsBoundPorts(t *testing.T) {
 }
 
 func TestRelayForwardsToGameserverAndBack(t *testing.T) {
-	const id = 777001
+	const id = 777_001
 
 	// a fake gameserver that echoes whatever it receives
 	gs, err := net.ListenUDP("udp4", {
@@ -41,7 +41,7 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 	defer gs.Close()
 
 	go func() {
-		buf := make([]byte, 2048)
+		buf := make([]byte, 2_048)
 
 		for {
 			n, addr, err := gs.ReadFromUDP(buf)
@@ -70,7 +70,7 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 
 	defer client.Close()
 
-	buf := make([]byte, 2048)
+	buf := make([]byte, 2_048)
 
 	// the first packet opens a session, the second reuses it; the echo makes the round trip both ways
 	for _, ping := range []string{"ping", "again"} {
@@ -91,13 +91,12 @@ func TestRelayForwardsToGameserverAndBack(t *testing.T) {
 			t.Errorf("relayed reply = %q, want the echo of %q", got, ping)
 		}
 	}
-
 	// closing twice is safe
 	relay.close()
 }
 
 func TestRelayLimitsRepliesBeforeSecondClientPacket(t *testing.T) {
-	const id = 777005
+	const id = 777_005
 
 	gs, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
@@ -110,7 +109,7 @@ func TestRelayLimitsRepliesBeforeSecondClientPacket(t *testing.T) {
 	defer gs.Close()
 
 	go func() {
-		buf := make([]byte, 2048)
+		buf := make([]byte, 2_048)
 
 		for {
 			n, addr, err := gs.ReadFromUDP(buf)
@@ -167,7 +166,7 @@ func relayLocalIP(i int) net.IP {
 }
 
 func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
-	const id = 777004
+	const id = 777_004
 
 	gs, err := net.ListenUDP("udp4", {
 		IP: net.IPv4(127, 0, 0, 1),
@@ -182,7 +181,7 @@ func TestRelayEvictsOldestUnrepliedSessionWhenFull(t *testing.T) {
 	probes := make(chan struct{}, maxRelaySessions)
 
 	go func() {
-		buf := make([]byte, 2048)
+		buf := make([]byte, 2_048)
 
 		for {
 			n, addr, err := gs.ReadFromUDP(buf)
@@ -273,7 +272,7 @@ func startEchoGameserver(t *testing.T, id int) {
 	})
 
 	go func() {
-		buf := make([]byte, 2048)
+		buf := make([]byte, 2_048)
 
 		for {
 			n, addr, err := gs.ReadFromUDP(buf)
@@ -287,7 +286,7 @@ func startEchoGameserver(t *testing.T, id int) {
 }
 
 func TestRelayCapsSessions(t *testing.T) {
-	const id = 777002
+	const id = 777_002
 
 	startEchoGameserver(t, id)
 
@@ -333,7 +332,7 @@ func TestRelayCapsSessions(t *testing.T) {
 }
 
 func TestRelayCapsSessionsPerIP(t *testing.T) {
-	const id = 777003
+	const id = 777_003
 
 	startEchoGameserver(t, id)
 
