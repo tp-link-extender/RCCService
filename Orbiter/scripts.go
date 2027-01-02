@@ -84,22 +84,8 @@ local function rejectPlayer(player)
 	pcall(function() player.Parent = nil end)
 end
 
-local function validateJoin(player, ticket, username)
-	if _PLACE_ID == 0 then
-		return true
-	end
-
-	if hostServerTicket == "" then
-		return false
-	end
-
-	local validateUrl = "_VALIDATE_JOIN_URL?ticket=" .. urlEncode(ticket) .. "&userId=" .. tostring(player.userId) .. "&username=" .. urlEncode(username)
-	local ok, response = pcall(function()
-		return game:HttpPost(validateUrl, "x", true, "text/plain")
-	end)
-
-	return ok and response == "OK"
-end
+-- Require a rebuilt RCC. Strict filtering and the native Player gate must be active before opening the socket.
+NetworkServer:RequireMercuryAdmission()
 
 -- RCC's OpenJobEx script uses Heartbeat for scheduling. Only validated
 -- players get a profile. The native URL is a printf format string, so the
@@ -170,110 +156,185 @@ RunService.Heartbeat:connect(function()
 	end
 end)
 
-local pendingJoins = {}
-
--- the players let in with a join ticket, matched by ticket as 2 clients of one user share its id
+local approved = setmetatable({}, {__mode = "k"})
+local checking = setmetatable({}, {__mode = "k"})
 local admittedPlayers = {}
 local nextPlayerCheck = 0
 
-local function forgetPlayer(list, player)
-	for i = #list, 1, -1 do
-		if list[i].player == player then
-			table.remove(list, i)
+-- Parenting may happen in the approval call or later, when initial replication finishes.
+Players.PlayerAdded:connect(function(player)
+	local session = approved[player]
+	if not session then rejectPlayer(player) return end
+	approved[player] = nil
+	table.insert(admittedPlayers, { player = player, ticket = session, expires = tick() + 25 })
+	openProfile(player, session)
+end)
+Players.PlayerRemoving:connect(function(player)
+	approved[player] = nil
+	for i = #admittedPlayers, 1, -1 do
+		if admittedPlayers[i].player == player then table.remove(admittedPlayers, i) end
+	end
+end)
+
+-- Count a request until the HTTP coroutine returns, even when the peer has already timed out.
+local direct, grouped = 0, 0
+local failures, retryAt = 0, 0
+-- Emit aggregate timings with no account or ticket data.
+local pendingChecks, peakChecks, timedOut, admitted, busy = 0, 0, 0, 0, 0
+local lastFrame, reportAt = tick(), tick() + 30
+local maxGap, maxWait = 0, 0
+local function measureHeartbeat()
+	local now = tick()
+	maxGap = math.max(maxGap, now - lastFrame)
+	lastFrame = now
+	if now < reportAt then return end
+	reportAt = now + 30
+	if peakChecks > 0 or direct + grouped > 0 or maxGap > 0.25 then
+		print(string.format("[Orbiter][RCC] joins=%d timeouts=%d busy=%d pending=%d peak=%d http=%d maxWaitMs=%d maxGapMs=%d",
+			admitted, timedOut, busy, pendingChecks, peakChecks, direct + grouped, maxWait * 1000, maxGap * 1000))
+	end
+	admitted, timedOut, busy, peakChecks, maxWait, maxGap = 0, 0, 0, pendingChecks, 0, 0
+end
+local function finishCheck(peer, entry, accepted)
+	if checking[peer] ~= entry then return end
+	checking[peer] = true
+	pendingChecks = pendingChecks - 1
+	maxWait = math.max(maxWait, tick() - entry.started)
+	if accepted then
+		admitted = admitted + 1
+		failures = 0
+		retryAt = 0
+		return
+	end
+	if tick() >= entry.deadline then
+		timedOut = timedOut + 1
+		failures = failures + 1
+		if failures >= 4 then
+			retryAt = tick() + 1
+			failures = 0
 		end
 	end
+	approved[entry.player] = nil
+	pcall(function() peer:CloseConnection() end)
 end
 
-local function queueJoinCheck(player)
-	print("Player " .. player.userId .. " added")
-	table.insert(pendingJoins, { player = player, deadline = os.time() + 10 })
+local function publish(entry, session)
+	local peer, player = entry.peer, entry.player
+	if checking[peer] ~= entry or tick() >= entry.deadline then return false end
+	if not session or #session > 64 or peer.Parent ~= NetworkServer or peer:GetMercuryPendingPlayer() ~= player then return false end
+	local id, name = entry.id, entry.name
+	if player.UserId ~= id or player.Name ~= name or peer.Port ~= entry.port then return false end
+	approved[player] = session
+	return peer:ApproveMercuryPlayer(id, name)
 end
 
-local function processJoinChecks()
-	for i = #pendingJoins, 1, -1 do
-		local entry = pendingJoins[i]
-		local player = entry.player
+local function decide(entry, session)
+	local ok, allowed = pcall(publish, entry, session)
+	finishCheck(entry.peer, entry, ok and allowed)
+	return ok and allowed
+end
 
-		if not player or player.Parent == nil then
-			table.remove(pendingJoins, i)
-		else
-			local appearance = player.CharacterAppearance
-			local ticket = type(appearance) == "string" and string.match(appearance, "[?&]joinTicket=([^&#]+)")
+local function post(url, body)
+	return game:HttpPostAsync(url, body, "text/plain")
+end
 
-			if ticket and ticket ~= "" then
-				table.remove(pendingJoins, i)
-				local username = player.Name
-				if validateJoin(player, ticket, username) then
-					-- a malformed ticket would have every check refused, and would need escaping in JSON
-					if #ticket <= 64 and not string.find(ticket, "[^%w_%-]") then
-						table.insert(admittedPlayers, { player = player, ticket = ticket })
-						openProfile(player, ticket)
-					end
+local function directCheck(entry)
+	direct = direct + 1
+	coroutine.wrap(function()
+		local url = "_VALIDATE_JOIN_URL?port=" .. entry.port .. "&userId=" .. entry.id .. "&username=" .. urlEncode(entry.name)
+		local ok, response = ypcall(function() return post(url, "x") end)
+		local session = ok and type(response) == "string" and string.match(response, "^OK ([%w_%-]+)$")
+		if decide(entry, session) then
+			ypcall(function() post(url .. "&action=confirm", session) end)
+		end
+		direct = direct - 1
+	end)()
+end
+
+-- Keep 2 independent HTTP slots for additional joins. Never wait behind an earlier group.
+local function checkGroup(entries)
+	grouped = grouped + 1
+	coroutine.wrap(function()
+		local lines, sessions, receipts = {}, {}, {}
+		for i, entry in ipairs(entries) do
+			lines[i] = entry.port .. " " .. entry.id .. " " .. urlEncode(entry.name)
+		end
+		local ok, response = ypcall(function() return post("_VALIDATE_JOIN_URL?action=batch", table.concat(lines, "\n")) end)
+		if ok and type(response) == "string" and response:sub(1, 3) == "OK\n" then
+			for index, session in string.gmatch(response, "\n(%d+) ([%w_%-]+)") do
+				sessions[tonumber(index)] = session
+			end
+		end
+		for i, entry in ipairs(entries) do
+			if decide(entry, sessions[i]) then table.insert(receipts, lines[i] .. " " .. sessions[i]) end
+		end
+		if #receipts > 0 then
+			ypcall(function() post("_VALIDATE_JOIN_URL?action=receipts", table.concat(receipts, "\n")) end)
+		end
+		grouped = grouped - 1
+	end)()
+end
+
+RunService.Heartbeat:connect(function()
+	measureHeartbeat()
+	local overflow = {}
+	for _, peer in ipairs(NetworkServer:GetChildren()) do
+		local entry = checking[peer]
+		if not entry then
+			local player = peer:GetMercuryPendingPlayer()
+			if player then
+				local now = tick()
+				pendingChecks = pendingChecks + 1
+				peakChecks = math.max(peakChecks, pendingChecks)
+				entry = {peer = peer, player = player, id = player.UserId, name = player.Name, port = peer.Port, started = now, deadline = now + 0.25}
+				checking[peer] = entry
+				if hostServerTicket == "" or peer.MachineAddress ~= "127.0.0.1" then
+					finishCheck(peer, entry, false)
+				elseif direct < 4 and tick() >= retryAt then
+					directCheck(entry)
+				elseif grouped < 2 and #overflow < 256 then
+					table.insert(overflow, entry)
 				else
-					print("[Orbiter][RCC]: rejected join for user " .. tostring(player.userId))
-					rejectPlayer(player)
+					busy = busy + 1
+					finishCheck(peer, entry, false)
 				end
-			elseif os.time() > entry.deadline then
-				table.remove(pendingJoins, i)
-				print("[Orbiter][RCC]: rejected join without a ticket for user " .. tostring(player.userId))
-				rejectPlayer(player)
+			end
+		elseif entry ~= true and tick() >= entry.deadline then
+			finishCheck(peer, entry, false)
+		end
+	end
+	if #overflow > 0 then checkGroup(overflow) end
+end)
+
+local function checkAdmittedPlayers()
+	local now = tick()
+	if #admittedPlayers == 0 or now < nextPlayerCheck then return end
+	nextPlayerCheck = now + 2
+	local removed = {}
+	for first = 1, #admittedPlayers, 200 do
+		local tickets = {}
+		local last = math.min(first + 199, #admittedPlayers)
+		for i = first, last do table.insert(tickets, '"' .. admittedPlayers[i].ticket .. '"') end
+		local ok, response = pcall(function()
+			return game:HttpPost("_CHECK_PLAYERS_URL", "[" .. table.concat(tickets, ",") .. "]", true, "application/json")
+		end)
+		local answer = ok and type(response) == "string" and string.match(response .. "\n", "^OK\n(.*)$")
+		local denied = {}
+		if answer then
+			for session in string.gmatch(answer, "[^\n]+") do denied[session] = true end
+		end
+		for i = first, last do
+			local entry = admittedPlayers[i]
+			if denied[entry.ticket] or now >= entry.expires then
+				table.insert(removed, entry.player)
+			elseif answer then
+				entry.expires = now + 25
 			end
 		end
 	end
+	for _, player in ipairs(removed) do rejectPlayer(player) end
 end
 
--- removes the admitted players who may no longer be here, such as those banned since they joined. If anything fails then nobody is removed, and the next check tries again
-local function checkAdmittedPlayers()
-	local now = os.time()
-	if #admittedPlayers == 0 or now < nextPlayerCheck then
-		return
-	end
-	nextPlayerCheck = now + 15
-
-	local tickets = {}
-	for i = 1, math.min(#admittedPlayers, 200) do
-		tickets[i] = '"' .. admittedPlayers[i].ticket .. '"'
-	end
-
-	local ok, response = pcall(function()
-		return game:HttpPost("_CHECK_PLAYERS_URL", "[" .. table.concat(tickets, ",") .. "]", true, "application/json")
-	end)
-	if not ok or type(response) ~= "string" then
-		return
-	end
-
-	local answer = string.match(response .. "\n", "^OK\n(.*)$")
-	if not answer then
-		return
-	end
-
-	local toRemove = {}
-	for ticket in string.gmatch(answer, "[^\n]+") do
-		toRemove[ticket] = true
-	end
-
-	-- listed first, as removing a player changes admittedPlayers
-	local removed = {}
-	for _, entry in ipairs(admittedPlayers) do
-		if toRemove[entry.ticket] then
-			table.insert(removed, entry.player)
-		end
-	end
-
-	for _, player in ipairs(removed) do
-		print("[Orbiter][RCC]: removed user " .. tostring(player.userId) .. ", who may no longer play here")
-		rejectPlayer(player)
-	end
-end
-
-Players.PlayerAdded:connect(queueJoinCheck)
-Players.PlayerRemoving:connect(function(player)
-	forgetPlayer(pendingJoins, player)
-	forgetPlayer(admittedPlayers, player)
-	print("Player " .. player.userId .. " leaving")
-end)
-
-RunService.Heartbeat:connect(processJoinChecks)
 RunService.Heartbeat:connect(checkAdmittedPlayers)
 
 local function admittedTicket(player)

@@ -118,11 +118,10 @@ func (c *playerCheck) update(remove map[string]bool) {
 	c.remove = remove
 }
 
-// checkPlayersRoute tells an RCC gameserver which of the players it admitted to remove, such as those banned since they joined.
-// RCC can do nothing else while it waits for the reply, so this gives the Site's last answer at once, and asks for a new one in the background.
+// Hosted jobs reconcile locally against their live relay connections. No Site request blocks RCC.
 func (o *orbiter) checkPlayersRoute(w http.ResponseWriter, r *http.Request) {
-	id, ok := gameserverID(w, r)
-	if !ok || !o.requirePingToken(w, r, hostPingKey(id)) {
+	id, job, ok := o.hostJob(w, r)
+	if !ok {
 		return
 	}
 
@@ -142,7 +141,18 @@ func (o *orbiter) checkPlayersRoute(w http.ResponseWriter, r *http.Request) {
 	var remove []string
 
 	// a server which isn't registered yet has nowhere to keep an answer, and asks again soon
-	if server, _ := o.gameserverByID(id); server != nil {
+	if server, _ := o.gameserverByID(id); server != nil && server.relay != nil {
+		// The relay reconciles every live connection with the Site independently.
+		relay := server.relay
+		relay.mu.Lock()
+		for _, ticket := range tickets {
+			p := relay.peers[ticket]
+			if p == nil || p.job != job || !p.bound || !p.live() {
+				remove = append(remove, ticket)
+			}
+		}
+		relay.mu.Unlock()
+	} else if server != nil {
 		var ask bool
 
 		remove, ask = server.players.answer(tickets)

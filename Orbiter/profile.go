@@ -235,6 +235,24 @@ func readProfile(w http.ResponseWriter, r *http.Request) ([]byte, int) {
 	return body, 200
 }
 
+// PlayerAdded can start a load while the host receipt is still in flight. Never hold the relay lock while waiting for the Site.
+func (r *udpRelay) waitForJoin(ctx context.Context, job *storeJob, ticket string) bool {
+	r.mu.Lock()
+	p := r.peers[ticket]
+	live := !r.closed && p != nil && p.job == job && p.live()
+	r.mu.Unlock()
+	if !live {
+		return false
+	}
+	select {
+	case <-p.joined:
+		return true
+	case <-p.done:
+	case <-ctx.Done():
+	}
+	return false
+}
+
 func (o *orbiter) profileRoute(w http.ResponseWriter, r *http.Request) {
 	load := r.Method == "GET"
 	if !load && r.Method != "POST" {
@@ -327,6 +345,15 @@ func (o *orbiter) profileRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, "stale profile")
 
 		return
+	}
+
+	if load {
+		server, _ := o.gameserverByID(id)
+		if server != nil && server.relay != nil && !server.relay.waitForJoin(ctx, job, ticket) {
+			status = http.StatusForbidden
+			writeError(w, status, "unconfirmed player")
+			return
+		}
 	}
 
 	for _, pool := range []chan struct{}{g.slots, o.profileSlots} {

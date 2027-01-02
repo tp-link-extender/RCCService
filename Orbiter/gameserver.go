@@ -22,6 +22,7 @@ type (
 		startTime int64
 		engine string
 		relay *udpRelay
+		admission *studioAdmission // hosted Studio only
 		cmd *exec.Cmd // studio only
 		stopFn func() error
 		stopErr error // published by closing done
@@ -145,6 +146,7 @@ func (g *gameserver) status() Status {
 func (g *gameserver) stop() {
 	g.setStatus(Closed)
 	g.stopOnce.Do(func() {
+		g.relay.close()
 		if g.stopFn != nil {
 			g.stopErr = g.stopFn()
 		}
@@ -160,7 +162,6 @@ func (g *gameserver) stop() {
 		}
 
 		g.removeStudioFiles()
-		g.relay.close()
 		close(g.done)
 	})
 }

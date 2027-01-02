@@ -24,6 +24,7 @@ type (
 
 	// token stays on the host. launch is the generation used by the Site to fence old writes.
 	storeJob struct {
+		admission studioAdmission
 		profiles profileGroup
 		stop sync.Once
 		token, launch string

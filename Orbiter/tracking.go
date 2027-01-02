@@ -77,6 +77,11 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 		}
 
 		if up = CheckServerUp(port); up {
+			if !s.admission.active() {
+				Log(c.InRed(fmt.Sprintf("[track] %d Studio opened without native admission, terminating", id)))
+				s.stop()
+				return
+			}
 			break
 		}
 
@@ -106,7 +111,7 @@ func (o *orbiter) trackNetwork(s *gameserver, id int) {
 			return
 		}
 
-		if !CheckServerUp(port) {
+		if !s.admission.active() || !CheckServerUp(port) {
 			break
 		}
 	}

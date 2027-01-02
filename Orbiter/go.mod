@@ -5,6 +5,7 @@ go 1.28rc1
 require (
 	github.com/TwiN/go-color v1.4.1
 	github.com/caddyserver/certmagic v0.25.2
+	github.com/gorilla/websocket v1.5.3
 	github.com/joho/godotenv v1.5.1
 	github.com/kovidgoyal/imaging v1.8.20
 	go.uber.org/zap v1.27.1

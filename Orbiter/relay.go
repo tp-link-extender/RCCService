@@ -1,362 +1,388 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
-	c "github.com/TwiN/go-color"
-)
-
-type (
-	// udpRelay forwards one game's UDP traffic from its public port to the gameserver on 127.0.0.1
-	udpRelay struct {
-		port int
-		conn *net.UDPConn
-		stop sync.Once
-		logMu sync.Mutex
-		logNext time.Time
-		logSuppressed int
-	}
-
-	// udpSession is one client's path to the gameserver
-	udpSession struct {
-		client *net.UDPAddr
-		clientIP string
-		gs *net.UDPConn
-		created, // immutable, for evicting the oldest unreplied session
-		last time.Time // guarded by mu, written by both directions of the relay
-		clientPackets, // guarded by mu
-		serverReplies int // guarded by mu
-		mu sync.Mutex
-	}
+	"github.com/gorilla/websocket"
 )
 
 const (
-	proto = "udp4"
-	idleTimeout = 35 * time.Second
-	// a game's relay listens at its gameserver's port plus this offset
-	proxyOffset = 25_000
-	// relayBufferSize is the largest UDP datagram
-	relayBufferSize = 65_535
-	// maxRelaySessions caps the clients one relay serves at once. Each costs a socket and a goroutine, and UDP source addresses can be spoofed, so without a cap a flood of fake clients could run the machine out of sockets
+	proto            = "udp4"
+	proxyOffset      = 25000
 	maxRelaySessions = 256
-	// maxSessionsPerIP caps one source address's share of a relay's session table, so one host can't fill it
 	maxSessionsPerIP = 16
-	// maxUnconfirmedReplies caps how many gameserver replies reach a client before it has sent a second packet, so a spoofed one-packet source can't be used for unbounded reflection while the RakNet handshake's first reply still gets through
-	maxUnconfirmedReplies = 4
-	// relaySessionLogEvery rate-limits per-session relay logs, so a spoofed client flood can't fill the log
-	relaySessionLogEvery = time.Second
+	maxDatagram      = 65507
+	leaseLimit       = 25 * time.Second
 )
 
-// idToPort is the port a gameserver listens on for its place
+var codePattern = regexp.MustCompile("^[a-z0-9]{20}$")
+
 func idToPort(id int) int {
-	return 10_000 + id%proxyOffset
+	return 10000 + id%proxyOffset
 }
 
-// close shuts the relay down. Closing its socket ends the loop and every session under it
-func (r *udpRelay) close() {
-	r.stop.Do(func() {
-		if r.conn != nil {
-			r.conn.Close()
-		}
+type identity struct {
+	Account  string
+	PlaceID  int
+	Session  string
+	UserID   int
+	Username string
+}
 
-		Log(c.InYellow(fmt.Sprintf("[relay:%d] stopped", r.port)))
+// The only external endpoint is WSS. Each authorised socket has its own connected loopback UDP socket.
+type relayPeer struct {
+	identity
+	connection, ip                string
+	job                           *storeJob
+	ws                            *websocket.Conn
+	udp                           *net.UDPConn
+	cancel                        context.CancelFunc
+	done                          chan struct{}
+	hostReceipt, joined           chan struct{} // closed by the host callback and the Site acknowledgement, respectively
+	once                          sync.Once
+	ready, pending, staged, bound bool // guarded by udpRelay.mu
+	studioReady                   chan struct{}
+	rccReceipt                    *time.Timer // guarded by udpRelay.mu
+}
+
+func (p *relayPeer) stop() {
+	p.once.Do(func() {
+		close(p.done)
+		p.cancel()
+		p.udp.Close()
+		p.ws.Close()
 	})
 }
 
-// logSession emits a per-session relay log line at most once per interval, appending how many similar lines were suppressed
-func (r *udpRelay) logSession(txt string) {
-	r.logMu.Lock()
-
-	now := time.Now()
-	if now.Before(r.logNext) {
-		r.logSuppressed++
-
-		r.logMu.Unlock()
-
-		return
-	}
-
-	suppressed := r.logSuppressed
-	r.logSuppressed = 0
-	r.logNext = now.Add(relaySessionLogEvery)
-
-	r.logMu.Unlock()
-
-	if suppressed > 0 {
-		txt = fmt.Sprintf("%s (%d similar relay messages suppressed)", txt, suppressed)
-	}
-
-	Log(txt)
+type udpRelay struct {
+	mu     sync.Mutex
+	closed bool
+	peers  map[string]*relayPeer
+	joins  joinBudget
 }
 
-// allowReply reports whether a gameserver reply may be forwarded, limiting replies before the client has sent a second packet
-func (s *udpSession) allowReply() bool {
-	s.mu.Lock()
+func startRelay(id int) (*udpRelay, error) {
+	return &udpRelay{peers: make(map[string]*relayPeer)}, nil
+}
 
-	defer s.mu.Unlock()
-
-	if s.clientPackets > 1 {
-		return true
+func (r *udpRelay) close() {
+	if r == nil {
+		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
+	for _, p := range r.peers {
+		p.stop()
+	}
+}
 
-	if s.serverReplies >= maxUnconfirmedReplies {
+func (r *udpRelay) register(p *relayPeer) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || len(r.peers) >= maxRelaySessions || r.peers[p.Session] != nil {
 		return false
 	}
-
-	s.serverReplies++
-
+	count := 0
+	for _, other := range r.peers {
+		if other.ip == p.ip {
+			count++
+		}
+	}
+	if count >= maxSessionsPerIP || !r.joins.allow(time.Now(), 32, 16) {
+		return false
+	}
+	p.hostReceipt = make(chan struct{})
+	p.joined = make(chan struct{})
+	r.peers[p.Session] = p
 	return true
 }
 
-// hasServerReply reports whether any gameserver reply has been forwarded for the session
-func (s *udpSession) hasServerReply() bool {
-	s.mu.Lock()
-
-	defer s.mu.Unlock()
-
-	return s.serverReplies > 0
-}
-
-func (s *udpSession) lastSeen() time.Time {
-	s.mu.Lock()
-
-	defer s.mu.Unlock()
-
-	return s.last
-}
-
-// recordClientPacket counts a client datagram, marking a client that has sent more than the initial spoofable packet as confirmed
-func (s *udpSession) recordClientPacket() {
-	s.mu.Lock()
-
-	s.clientPackets++
-	s.last = time.Now()
-
-	s.mu.Unlock()
-}
-
-func (s *udpSession) touch() {
-	s.mu.Lock()
-
-	s.last = time.Now()
-
-	s.mu.Unlock()
-}
-
-// relayToClient forwards a gameserver's replies to the client until the gameserver side closes
-func (r *udpRelay) relayToClient(key string, s *udpSession) {
-	b := make([]byte, relayBufferSize)
-
-	for {
-		n, err := s.gs.Read(b)
-		if err != nil {
-			r.logSession(c.InYellow(fmt.Sprintf("[relay:%d] gameserver connection closed for client %s: %v", r.port, key, err)))
-			return
+func (r *udpRelay) remove(p *relayPeer) {
+	p.stop()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.peers[p.Session] == p {
+		if p.pending {
+			p.job.admission.enqueue(p.studioFrame('-'))
 		}
-
-		if !s.allowReply() {
-			continue
-		}
-
-		// the relay's own socket is the one that talks to the client, so it's still open here unless the whole relay has closed
-		if _, err := r.conn.WriteToUDP(b[:n], s.client); err != nil {
-			r.logSession(c.InRed(fmt.Sprintf("[relay:%d] failed to forward to client %s: %v", r.port, s.client.String(), err)))
-			return
-		}
-
-		s.touch()
+		delete(r.peers, p.Session)
 	}
 }
 
-// run relays packets until the socket closes
-func (r *udpRelay) run() {
-	gsPort := r.port - proxyOffset
-	sessions := make(map[string]*udpSession)
-
-	var mu sync.Mutex
-
-	deleteSession := func(key string, s *udpSession) {
-		mu.Lock()
-		// only remove the session this call owns, as a newer one may have replaced it
-		if sessions[key] == s {
-			delete(sessions, key)
-		}
-		mu.Unlock()
+func (r *udpRelay) activate(p *relayPeer) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.peers[p.Session] != p || p.job.ctx.Err() != nil {
+		return false
 	}
-	// idle sessions are culled until the socket closes
-	done := make(chan struct{})
-	ticker := time.NewTicker(10 * time.Second)
+	select {
+	case <-p.done:
+		return false
+	default:
+		p.ready = true
+		return true
+	}
+}
 
-	defer close(done)
-	defer ticker.Stop()
+func (o *orbiter) decision(ctx context.Context, action, connection string, fields ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	headers := []string{"Content-Type", "application/octet-stream", "X-Mercury-Action", action, "X-Mercury-Connection", connection}
+	res, err := o.siteRequest(ctx, http.MethodPost, "/api/game/validatejoin", nil, append(headers, fields...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusForbidden {
+		return nil, errDenied
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, errors.New("admission unavailable")
+	}
+	return io.ReadAll(io.LimitReader(res.Body, 2048))
+}
 
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-			}
+var errDenied = errors.New("admission denied")
 
-			cutoff := time.Now().Add(-idleTimeout)
+func (o *orbiter) authorise(ctx context.Context, p *relayPeer, action string) error {
+	year := "2016"
+	if p.job.studio {
+		year = "2013"
+	}
+	body, err := o.decision(ctx, action, p.connection,
+		launchHeader, p.job.launch, "X-Mercury-Session", p.Session, "X-Mercury-Place", strconv.Itoa(p.PlaceID),
+		"X-Mercury-Year", year, "X-Mercury-Account", p.Account, "X-Mercury-Username", p.Username)
+	if err != nil {
+		return err
+	}
+	if string(body) != "OK" {
+		return errDenied
+	}
+	return nil
+}
 
-			mu.Lock()
-			for k, s := range sessions {
-				if s.lastSeen().After(cutoff) {
-					continue
-				}
-
-				r.logSession(c.InYellow(fmt.Sprintf("[relay:%d] timing out session %s", r.port, k)))
-				s.gs.Close()
-				delete(sessions, k)
-			}
-			mu.Unlock()
+// The host callback cannot wait for the Site. Serialise its receipt with lease renewals and retry only this connection.
+func (o *orbiter) confirmJoin(ctx context.Context, p *relayPeer) bool {
+	for range 2 {
+		err := o.authorise(ctx, p, "confirm")
+		if err == nil {
+			close(p.joined)
+			return true
 		}
-	}()
-
-	buf := make([]byte, relayBufferSize)
-
-	for {
-		n, clientAddr, err := r.conn.ReadFromUDP(buf)
-		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				Log(c.InRed(fmt.Sprintf("[relay:%d] read error: %v", r.port, err)))
-			}
-
+		if errors.Is(err, errDenied) || ctx.Err() != nil {
 			break
 		}
-
-		// only IPv4 clients are allowed (:c)
-		if clientAddr.IP.To4() == nil {
-			continue
-		}
-
-		key := clientAddr.String()
-		clientIP := clientAddr.IP.To4().String()
-
-		mu.Lock()
-
-		s, exists := sessions[key]
-		if !exists {
-			var (
-				ipSessions int
-				oldestKey string
-				oldest *udpSession
-			)
-
-			for k, existing := range sessions {
-				if existing.clientIP == clientIP {
-					ipSessions++
-				}
-
-				if existing.hasServerReply() {
-					continue
-				}
-
-				if oldest == nil || existing.created.Before(oldest.created) {
-					oldestKey, oldest = k, existing
-				}
-			}
-
-			if ipSessions >= maxSessionsPerIP {
-				mu.Unlock()
-				continue
-			}
-
-			if len(sessions) >= maxRelaySessions {
-				if oldest == nil {
-					mu.Unlock()
-					continue
-				}
-
-				oldest.gs.Close()
-				delete(sessions, oldestKey)
-			}
-
-			gsAddr := &net.UDPAddr{
-				IP: net.ParseIP("127.0.0.1"),
-				Port: gsPort,
-			}
-
-			gsConn, err := net.DialUDP(proto, nil, gsAddr)
-			if err != nil {
-				mu.Unlock()
-				r.logSession(c.InRed(fmt.Sprintf("[relay:%d] failed to dial gameserver %s: %v", r.port, gsAddr.String(), err)))
-
-				continue
-			}
-
-			now := time.Now()
-			s = {
-				client: {
-					IP: clientAddr.IP.To4(),
-					Port: clientAddr.Port,
-				},
-				clientIP: clientIP,
-				gs: gsConn,
-				created: now,
-				last: now,
-				clientPackets: 1,
-			}
-			sessions[key] = s
-
-			mu.Unlock()
-			r.logSession(c.InBlue(fmt.Sprintf("[relay:%d] new client session %s -> 127.0.0.1:%d", r.port, key, gsPort)))
-
-			go func() {
-				r.relayToClient(key, s)
-				s.gs.Close()
-				deleteSession(key, s)
-			}()
-		} else {
-			mu.Unlock()
-			s.recordClientPacket()
-		}
-
-		// forward client's packet to gameserver
-		if _, err := s.gs.Write(buf[:n]); err != nil {
-			r.logSession(c.InRed(fmt.Sprintf("[relay:%d] failed to send to gameserver for client %s: %v", r.port, key, err)))
-			s.gs.Close()
-			deleteSession(key, s)
-
-			continue
-		}
-
-		s.touch()
 	}
-	// the socket closed: end every session
-	mu.Lock()
-	for k, s := range sessions {
-		r.logSession(c.InYellow(fmt.Sprintf("[relay:%d] closing session %s", r.port, k)))
-		s.gs.Close()
-		delete(sessions, k)
-	}
-	mu.Unlock()
+	return false
 }
 
-// startRelay binds the relay for a place's gameserver
-func startRelay(id int) (*udpRelay, error) {
-	r := &udpRelay{
-		port: idToPort(id) + proxyOffset,
+// An independent timer closes both sockets even when a Site request stalls.
+func (o *orbiter) maintain(ctx context.Context, p *relayPeer) {
+	timer := time.AfterFunc(leaseLimit, p.stop)
+	defer timer.Stop()
+	ticker := time.NewTicker(8 * time.Second)
+	defer ticker.Stop()
+	receipt := p.hostReceipt
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-receipt:
+			receipt = nil
+			if !o.confirmJoin(ctx, p) || !timer.Reset(leaseLimit) {
+				p.stop()
+				return
+			}
+		case <-ticker.C:
+			err := o.authorise(ctx, p, "renew")
+			if errors.Is(err, errDenied) {
+				p.stop()
+				return
+			}
+			if err == nil && !timer.Reset(leaseLimit) {
+				return
+			}
+		}
 	}
+}
 
-	conn, err := net.ListenUDP(proto, {
-		IP: net.IPv4zero,
-		Port: r.port,
-	})
+func (p *relayPeer) replies() {
+	defer p.stop()
+	buffer := make([]byte, maxDatagram)
+	for {
+		n, err := p.udp.Read(buffer)
+		if err != nil {
+			return
+		}
+		p.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if p.ws.WriteMessage(websocket.BinaryMessage, buffer[:n]) != nil {
+			return
+		}
+	}
+}
+
+func (p *relayPeer) run(r *udpRelay) {
+	p.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if p.ws.WriteMessage(websocket.TextMessage, []byte(p.Session)) != nil {
+		return
+	}
+	p.ws.SetReadLimit(maxDatagram)
+	p.ws.SetReadDeadline(time.Now().Add(120 * time.Second))
+	go p.replies()
+	first := true
+	for {
+		kind, data, err := p.ws.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage || len(data) == 0 {
+			return
+		}
+		if first && p.job.studio {
+			first = false
+			if !r.prepareStudio(p) {
+				return
+			}
+		}
+		p.ws.SetReadDeadline(time.Now().Add(30 * time.Second))
+		if _, err := p.udp.Write(data); err != nil {
+			return
+		}
+	}
+}
+
+func (o *orbiter) relayRoute(w http.ResponseWriter, req *http.Request) {
+	if req.TLS == nil || req.Header.Get("Origin") != "" {
+		http.Error(w, "TLS required", 403)
+		return
+	}
+	year := req.Header.Get("X-Mercury-Year")
+	port, err := strconv.Atoi(req.Header.Get("X-Mercury-Port"))
+	if (year != "2013" && year != "2016") || err != nil || port < 1 || port > 65535 {
+		http.Error(w, "invalid relay request", 400)
+		return
+	}
+	ip, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil || !o.joins.allow(ip) {
+		http.Error(w, "busy", http.StatusTooManyRequests)
+		return
+	}
+	select {
+	case o.handshakes <- struct{}{}:
+	default:
+		http.Error(w, "busy", 503)
+		return
+	}
+	release := sync.OnceFunc(func() { <-o.handshakes })
+	defer release()
+
+	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
+	ws, err := upgrader.Upgrade(w, req, nil)
 	if err != nil {
-		return nil, fmt.Errorf("bind relay port %d: %w", r.port, err)
+		return
+	}
+	defer ws.Close()
+	ws.SetReadLimit(20)
+	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	kind, code, err := ws.ReadMessage()
+	if err != nil || kind != websocket.TextMessage || !codePattern.Match(code) {
+		return
 	}
 
-	r.conn = conn
+	var secret [16]byte
+	rand.Read(secret[:])
+	connection := hex.EncodeToString(secret[:])
+	result, err := o.decision(req.Context(), "claim", connection, "X-Mercury-Code", string(code),
+		"X-Mercury-Port", strconv.Itoa(port), "X-Mercury-Year", year, "X-Mercury-Mobile", req.Header.Get("X-Mercury-Mobile"))
+	var who identity
+	if err != nil || json.Unmarshal(result, &who) != nil || who.PlaceID < 1 || who.UserID < 1 ||
+		!codePattern.MatchString(who.Session) || who.Username == "" || who.Account == "" {
+		return
+	}
 
-	go r.run()
+	server, _ := o.gameserverByID(who.PlaceID)
+	if server == nil || server.status() != Running || server.relay == nil {
+		return
+	}
+	o.storeMu.Lock()
+	job := o.stores[who.PlaceID]
+	o.storeMu.Unlock()
+	if job == nil || (job.studio && !job.admission.active()) || job.studio != (year == "2013") || job.ctx.Err() != nil {
+		return
+	}
 
-	Log(c.InGreen(fmt.Sprintf("[relay:%d] listener started", r.port)))
+	udp, err := net.DialUDP(proto, nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: idToPort(who.PlaceID)})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(job.ctx)
+	p := &relayPeer{identity: who, job: job, ip: ip, ws: ws, udp: udp, connection: connection, cancel: cancel, done: make(chan struct{})}
+	// A claim already occupies a Site slot even if the relay's admission budget is exhausted.
+	defer o.authorise(context.Background(), p, "close")
+	defer p.stop()
+	if !server.relay.register(p) {
+		return
+	}
+	defer server.relay.remove(p)
+	stop := context.AfterFunc(job.ctx, p.stop)
+	defer stop()
 
-	return r, nil
+	// Retry only this connection. A lost reply must never create a second owner.
+	for attempt := range 2 {
+		err = o.authorise(ctx, p, "admit")
+		if err == nil {
+			break
+		}
+		if attempt == 1 || errors.Is(err, errDenied) {
+			return
+		}
+	}
+	if !server.relay.activate(p) {
+		return
+	}
+	release()
+	// Receiving traffic is insufficient. The host must identify this peer before the claim expires.
+	bindTimer := time.AfterFunc(120*time.Second, func() {
+		server.relay.mu.Lock()
+		defer server.relay.mu.Unlock()
+		if !p.bound {
+			p.stop()
+		}
+	})
+	defer bindTimer.Stop()
+	go o.maintain(ctx, p)
+	p.run(server.relay)
+}
+
+func (o *orbiter) revokeRoute(w http.ResponseWriter, req *http.Request) {
+	var notice struct {
+		PlaceID                         int
+		Session, Connection, LaunchHash string
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 2048)).Decode(&notice) != nil ||
+		notice.PlaceID < 1 || !codePattern.MatchString(notice.Session) || len(notice.Connection) != 32 || len(notice.LaunchHash) != 64 {
+		http.Error(w, "invalid notice", 400)
+		return
+	}
+	if server, _ := o.gameserverByID(notice.PlaceID); server != nil && server.relay != nil {
+		r := server.relay
+		r.mu.Lock()
+		p := r.peers[notice.Session]
+		if p != nil && p.connection == notice.Connection && fmt.Sprintf("%x", sha256.Sum256([]byte(p.job.launch))) == notice.LaunchHash {
+			p.stop()
+		}
+		r.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

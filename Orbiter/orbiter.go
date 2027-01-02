@@ -36,6 +36,8 @@ type orbiter struct {
 	pingTokens map[string]string
 	storeMu sync.Mutex
 	stores map[int]*storeJob
+	handshakes chan struct{}
+	joins      sourceLimits
 	storeSlots, profileSlots chan struct{}
 	storeReadTimeout time.Duration
 }
@@ -93,6 +95,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 		pool: newPool(cfg, loopbackPort, privatePortReserved, publicPort),
 		site: {
 			Timeout: 60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		servers: make(map[int]*gameserver),
 		starting: make(map[int]*gameserverStart),
@@ -101,6 +104,7 @@ func newOrbiter(cfg config, version string) *orbiter {
 		added: make(chan struct{}),
 		pingTokens: make(map[string]string),
 		stores: make(map[int]*storeJob),
+		handshakes: make(chan struct{}, 64),
 		storeSlots: make(chan struct{}, 64),
 		profileSlots: make(chan struct{}, 64),
 		storeReadTimeout: 10 * time.Second,
@@ -113,6 +117,8 @@ func (o *orbiter) loopbackMux() http.Handler {
 
 	mux.HandleFunc("POST /ping/{id}/{token}", o.renderPingRoute)
 	mux.HandleFunc("POST /hostping/{id}/{token}", o.hostPingRoute)
+	mux.HandleFunc("POST /studio/{token}/admission-ready", o.studioAdmissionReady)
+	mux.HandleFunc("POST /studio/{token}/checkplayers", o.checkPlayersRoute)
 	mux.HandleFunc("POST /validatejoin/{id}/{token}", o.validateJoinRoute)
 	mux.HandleFunc("POST /checkplayers/{id}/{token}", o.checkPlayersRoute)
 	mux.HandleFunc("POST /persistence/{operation}", o.persistenceRoute)
@@ -129,10 +135,11 @@ func (o *orbiter) loopbackMux() http.Handler {
 	return mux
 }
 
-// publicMux serves browsers the status streams and nothing else
+// publicMux serves status streams and the authenticated game tunnel.
 func (o *orbiter) publicMux() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /relay", o.relayRoute)
 	mux.HandleFunc("GET /{id}", o.streamRoute)
 
 	return mux
@@ -222,6 +229,7 @@ func (o *orbiter) requireKey(next http.HandlerFunc) http.HandlerFunc {
 func (o *orbiter) privateMux() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("POST /revoke", o.requireKey(o.revokeRoute))
 	mux.HandleFunc("POST /render/{id}", o.requireKey(o.renderStartRoute))
 	mux.HandleFunc("GET /gameservers", o.requireKey(o.listRoute))
 	mux.HandleFunc("PUT /gameserver/{id}", o.requireKey(o.startRoute))

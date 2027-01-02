@@ -276,7 +276,7 @@ func TestHostedPlacesIgnoreLegacyRigHeaders(t *testing.T) {
 		}
 	}
 
-	if universe := strings.Index(script, "game:SetUniverseId(42)"); universe < 0 || strings.Index(script, "game:Load(") <= universe || !strings.Contains(script, "if validateJoin(player, ticket, username) then") {
+	if universe := strings.Index(script, "game:SetUniverseId(42)"); universe < 0 || strings.Index(script, "game:Load(") <= universe || !strings.Contains(script, "peer:ApproveMercuryPlayer(id, name)") || !strings.Contains(script, "NetworkServer:RequireMercuryAdmission()") {
 		t.Fatal("missing universe setup or join validation")
 	}
 }

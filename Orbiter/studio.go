@@ -163,7 +163,15 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 		return nil, fmt.Errorf("write Studio serve script file: %w", err)
 	}
 
+	guard, err := relay.startStudioAdmission(store)
+	if err != nil {
+		removeServeFile(serveFile)
+		removeServeFile(mapPath)
+		relay.close()
+		return nil, fmt.Errorf("prepare Studio admission: %w", err)
+	}
 	cmd := studioCommand(exePath, serveFile)
+	cmd.Env = append(cmd.Env, studioAdmissionEnv+"="+guard)
 
 	if err := o.launchStudio(id, cmd); err != nil {
 		removeServeFile(serveFile)
@@ -174,6 +182,7 @@ func (o *orbiter) newStudioServer(id int) (*gameserver, error) {
 	}
 
 	server := newGameserver(id, engineStudio, relay)
+	server.admission = &store.admission
 	server.stopFn = func() error {
 		o.stopStore(id, store)
 		return nil
